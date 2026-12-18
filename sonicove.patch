@@ -770,7 +770,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          flushListeningDuration()
          resetListeningProgress()
          let initialProgress = max(0, min(resumeAt ?? 0, max(song.duration, 0)))
-@@ -729,124 +712,163 @@
+@@ -729,124 +712,184 @@
          duration = song.duration
          progress = initialProgress
          lyricProgress = initialProgress
@@ -822,20 +822,24 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                wantsThirdParty ? thirdPartyChain.count : 0
 +            )
 +            let platforms: [SongSource] = [session.originSong.source] + session.switchOrder
-+            // 单首歌整条降级链的总时间预算，避免极端情况下一直卡在解析阶段。
-+            let deadline = session.startedAt.addingTimeInterval(45)
++            // 单次解析的总时间预算（运行中失败继续降级链时重新计时），避免极端情况下一直卡在解析阶段。
++            let deadline = (continueLadder ? Date() : session.startedAt).addingTimeInterval(75)
 +
 +            var working = session
 +            var chosenSong = song
 +            var chosen: LadderAttempt?
++            /// 官方源只给到比所选更低一档的资源时先记下来：同一平台第三方源仍按所选音质试一次，
++            /// 还拿不到就先用它开声，避免为了追一档音质把所有平台都试一遍导致长时间不出声。
++            var downgradedSong: Song?
++            var downgradedAttempt: LadderAttempt?
 +
 +            // 统一降级链：选定音质 → 当前平台（官方 → 第三方）→ 切换平台（官方 → 第三方）
 +            // → 降低一档音质 → 循环，全部失败才切歌。
-+            // attempted 记录已尝试（或已命中）的组合；运行中失败回来后从这里接着往下走。
++            // attempted 按平台实际可实现的等效档位去重；运行中失败回来后从这里接着往下走。
 +            ladder: for level in 0..<max(levelCount, 1) {
 +                if Task.isCancelled { return }
 +                let officialQuality = officialChain[min(level, officialChain.count - 1)]
-+                let thirdQuality = thirdPartyChain[min(level, thirdPartyChain.count - 1)]
++                let thirdRequested = thirdPartyChain[min(level, thirdPartyChain.count - 1)]
 +                for platform in platforms {
                      if Task.isCancelled { return }
 +                    if Date() > deadline { break ladder }
@@ -857,15 +861,26 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                    }
 +                    guard let attemptSong else { continue }
 +                    if wantsOfficial {
-+                        let combo = "\(platform.rawValue)|official|\(officialQuality.rawValue)"
++                        let effectiveOfficial = Self.effectiveOfficialQuality(for: platform, requested: officialQuality)
++                        let combo = "\(platform.rawValue)|official|\(effectiveOfficial.rawValue)"
 +                        if working.attempted.insert(combo).inserted {
 +                            if let attempt = await self.resolveOfficialAtQuality(song: attemptSong, quality: officialQuality) {
-+                                chosen = attempt
-+                                chosenSong = attemptSong
-+                                break ladder
++                                if attempt.isDowngraded {
++                                    // 只有点播平台自身的降级官方源才当作快速回退；其它平台的降级源
++                                    // 不如回降档看当前平台，忽略即可。
++                                    if platform == working.originSong.source {
++                                        downgradedAttempt = attempt
++                                        downgradedSong = attemptSong
++                                    }
++                                } else {
++                                    chosen = attempt
++                                    chosenSong = attemptSong
++                                    break ladder
++                                }
 +                            }
 +                        }
 +                    }
++                    let thirdQuality = Self.effectiveThirdPartyQuality(thirdRequested, for: platform)
 +                    if wantsThirdParty {
 +                        let combo = "\(platform.rawValue)|thirdParty|\(thirdQuality.rawValue)"
 +                        if working.attempted.insert(combo).inserted {
@@ -875,6 +890,12 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                                break ladder
 +                            }
 +                        }
++                    }
++                    // 该平台官方能播（只是档位低）且第三方源也没拿到所选音质：直接用这个降级结果。
++                    if let downgradedAttempt, let downgradedSong {
++                        chosen = downgradedAttempt
++                        chosenSong = downgradedSong
++                        break ladder
 +                    }
                  }
 -                urlString = nil
@@ -1023,7 +1044,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 当前歌曲已经通过第三方音源播放，或当前歌曲属于会员歌曲时，提前解析下一首。
-@@ -877,40 +899,6 @@
+@@ -877,40 +920,6 @@
          return queue[nextIndex]
      }
  
@@ -1064,7 +1085,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// QQ 歌曲兜底：官方失败后只走 QQ 第三方接口，不跨平台匹配同名歌曲。
      private func qqFallback(
          song: Song,
-@@ -918,7 +906,8 @@
+@@ -918,7 +927,8 @@
          thirdPartyQuality: ThirdPartyAudioQuality = .current,
          enableUnblock: Bool,
          strict: Bool = false,
@@ -1074,7 +1095,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      ) async -> (String?, UnblockService.Resolved?) {
          guard enableUnblock else {
              return (nil, nil)
-@@ -933,52 +922,11 @@
+@@ -933,52 +943,11 @@
              qqMediaMid: song.qqMediaMid,
              quality: thirdPartyQuality,
              strict: strict,
@@ -1130,7 +1151,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 不再按歌手硬拦截跨平台兜底，避免 QQ 官方失败后把可播的网易云链路一并阻断。
-@@ -1013,211 +961,15 @@
+@@ -1013,211 +982,15 @@
          return nil
      }
  
@@ -1344,7 +1365,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          prepareForSystemPlayback()
          configureAudioSession()
          UIApplication.shared.beginReceivingRemoteControlEvents()
-@@ -1272,11 +1024,7 @@
+@@ -1272,11 +1045,7 @@
                        self.currentSong?.identityKey == loadedSong.identityKey else { return }
                  if item.status == .readyToPlay { return }
                  guard item.status == .failed else { return }
@@ -1357,7 +1378,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              }
          }
          timeControlStatusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-@@ -1312,11 +1060,7 @@
+@@ -1312,11 +1081,7 @@
                                self.currentSong?.identityKey == loadedSong.identityKey,
                                player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                                !self.playbackConfirmed else { return }
@@ -1370,7 +1391,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                              song: loadedSong,
                              reason: "播放地址长时间未响应"
                          )
-@@ -1339,6 +1083,9 @@
+@@ -1339,6 +1104,9 @@
                            item.status == .readyToPlay,
                            !self.playbackConfirmed else { return }
                      self.playbackConfirmed = true
@@ -1380,7 +1401,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                      self.showPendingThirdPartyVIPNoticeIfNeeded()
                  }
                  self.playbackConfirmationWorkItem = confirmation
-@@ -1366,6 +1113,11 @@
+@@ -1366,6 +1134,11 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
@@ -1392,7 +1413,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -1413,11 +1165,7 @@
+@@ -1413,11 +1186,7 @@
              guard let self,
                    self.player?.currentItem === item,
                    self.currentSong?.identityKey == loadedSong.identityKey else { return }
@@ -1405,7 +1426,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          updateNowPlaying()
      }
-@@ -1443,13 +1191,6 @@
+@@ -1443,13 +1212,6 @@
                finalizedFailureSongKey != failedSong.identityKey else {
              loadFailed = true
              isBuffering = false
@@ -1419,7 +1440,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              isPlaying = false
              stopAudioSessionWatchdog()
              return
-@@ -1493,66 +1234,6 @@
+@@ -1493,66 +1255,6 @@
          DispatchQueue.main.async(execute: workItem)
      }
  
@@ -1486,7 +1507,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      private func matchingSong(_ sourceSong: Song, on source: SongSource) async -> Song? {
          let keyword = [sourceSong.name, sourceSong.artists]
              .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-@@ -1626,12 +1307,6 @@
+@@ -1626,12 +1328,6 @@
          case .migu: return "咪咕音乐"
          case .qishui: return "汽水音乐"
          }
@@ -1499,7 +1520,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func playbackFailureMessage(for song: Song, reason: String, english: Bool = false) -> String {
-@@ -1698,8 +1373,10 @@
+@@ -1698,8 +1394,10 @@
          song: Song,
          quality: ThirdPartyAudioQuality,
          strict: Bool,
@@ -1511,7 +1532,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch song.source {
          case .netease:
              return await UnblockService.resolve(
-@@ -1709,7 +1386,9 @@
+@@ -1709,7 +1407,9 @@
                  songSource: .netease,
                  quality: quality,
                  strict: strict,
@@ -1522,7 +1543,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .qq:
              return await qqFallback(
-@@ -1718,7 +1397,8 @@
+@@ -1718,7 +1418,8 @@
                  thirdPartyQuality: quality,
                  enableUnblock: true,
                  strict: strict,
@@ -1532,7 +1553,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              ).1
          case .kugou:
              let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
-@@ -1730,7 +1410,9 @@
+@@ -1730,7 +1431,9 @@
                  songSource: .kugou,
                  kugouID: kugouID,
                  quality: quality,
@@ -1543,7 +1564,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,9 +1422,169 @@
+@@ -1740,9 +1443,199 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -1560,6 +1581,8 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        let urlString: String?
 +        let thirdParty: UnblockService.Resolved?
 +        let qualityLabel: String
++        /// 官方源实际给到的档位低于所选音质（例如网易云把高音质降成了标准）。
++        var isDowngraded: Bool = false
 +    }
 +
 +    /// 降级链切平台时的尝试顺序：先用用户在「平台显示」里拖出来的顺序，其余平台补在后面，排除当前平台。
@@ -1593,6 +1616,32 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        case "M500", "C400": return SonicoveAudioQuality.standard.displayName
 +        default: return ""
 +        }
++    }
++
++    /// 官方音质按各平台实际可实现的等效档位归一：QQ 只有 128k / 320k / 无损，酷狗没有独立的「更高 / 母带」。
++    static func effectiveOfficialQuality(for platform: SongSource, requested: SonicoveAudioQuality) -> SonicoveAudioQuality {
++        switch platform {
++        case .qq:
++            switch requested {
++            case .master, .hires, .lossless: return .lossless
++            case .exhigh, .higher: return .exhigh
++            case .standard: return .standard
++            }
++        case .kugou:
++            return kugouEffectiveQuality(for: requested)
++        case .netease, .kuwo, .migu, .qishui:
++            return requested
++        }
++    }
++
++    /// 第三方音质按平台支持的档位归一：平台不支持所选档位时取它支持的最高档（不高于所选）。
++    static func effectiveThirdPartyQuality(_ requested: ThirdPartyAudioQuality, for platform: SongSource) -> ThirdPartyAudioQuality {
++        let supported = ThirdPartyAudioQuality.supported(for: platform)
++        guard !supported.isEmpty else { return requested }
++        if supported.contains(requested) { return requested }
++        let lower = supported.filter { $0.rank < requested.rank }.sorted { $0.rank > $1.rank }
++        if let best = lower.first { return best }
++        return supported.sorted { $0.rank < $1.rank }.first ?? requested
 +    }
 +
 +    /// 酷狗官方没有独立的「更高 / 母带」档位：higher 与 exhigh 都取 320k，master 与 hires 都取 hires。
@@ -1648,13 +1697,15 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +            guard let info = infos?[song.id],
 +                  let url = info.url, !url.isEmpty,
 +                  info.freeTrial != true else { return nil }
-+            // 网易云可能只给到比请求更低的一档：实际音质不足时视为未命中，继续走降级链。
++            // 网易云常把请求的高音质悄悄降成较低档（level / br 会如实返回）：
++            // 标记为降级命中、显示按实际档位，是否采用由上层降级链决定。
 +            let actual = SonicoveAudioQuality.from(level: info.level, br: info.br)
-+            if let actual, actual.rank < quality.rank { return nil }
++            let downgraded = actual.map { $0.rank < quality.rank } ?? false
 +            return LadderAttempt(
 +                urlString: url,
 +                thirdParty: nil,
-+                qualityLabel: (actual ?? quality).displayName
++                qualityLabel: (actual ?? quality).displayName,
++                isDowngraded: downgraded
 +            )
 +        case .qq:
 +            guard let mid = song.qqMid, !mid.isEmpty else { return nil }
@@ -1714,7 +1765,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
  
-@@ -2423,10 +2265,12 @@
+@@ -2423,10 +2316,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -1729,7 +1780,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2317,20 @@
+@@ -2473,6 +2368,20 @@
          publishNowPlayingInfo()
      }
  
@@ -1750,7 +1801,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2342,9 @@
+@@ -2484,6 +2393,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -1760,7 +1811,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2364,7 @@
+@@ -2503,6 +2415,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -2012,6 +2063,18 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
      }
  
      private var sourceName: String {
+diff --git a/Sonicove/RootView.swift b/Sonicove/RootView.swift
+--- a/Sonicove/RootView.swift
++++ b/Sonicove/RootView.swift
+@@ -58,7 +58,7 @@
+         }
+     }
+ 
+-    static let bottomTabs: [RootTab] = [.discover, .playlists, .library, .profile, .search]
++    static let bottomTabs: [RootTab] = [.discover, .playlists, .library, .search, .profile]
+ }
+ private struct SidebarPlaylistGroup: Identifiable {
+     let id: String
 diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 --- a/Sonicove/SearchView.swift
 +++ b/Sonicove/SearchView.swift
@@ -2084,6 +2147,184 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              let groups = await withTaskGroup(of: [Album].self, returning: [[Album]].self) { group in
                  for candidate in providers {
                      group.addTask { await self.catalogAlbums(keyword: keyword, provider: candidate, limit: limit) }
+diff --git a/Sonicove/ThirdPartySourceManagerSheet.swift b/Sonicove/ThirdPartySourceManagerSheet.swift
+--- a/Sonicove/ThirdPartySourceManagerSheet.swift
++++ b/Sonicove/ThirdPartySourceManagerSheet.swift
+@@ -380,10 +380,11 @@
+ 
+     private var subtitle: String {
+         let platform = source.headers["source"].map { ThirdPartySourcePlatform(code: $0).title } ?? ""
+-        let kind = source.script?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
++        let hasScript = !(source.script?.isEmpty ?? true)
++        let kind = hasScript
+             ? sonicoveLocalized("脚本", "Script")
+             : source.kind.uppercased()
+-        let path = source.script?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? "" : source.urlPath
++        let path = hasScript ? "" : source.urlPath
+         let parts = [
+             kind,
+             source.quality,
+@@ -632,6 +633,7 @@
+ private struct SourceEditorSheet: View {
+     @Environment(\.dismiss) private var dismiss
+     @State private var draft: ThirdPartySourceDraft
++    @State private var showScriptEditor = false
+     let onSave: (ThirdPartySourceDraft) -> Void
+ 
+     init(draft: ThirdPartySourceDraft, onSave: @escaping (ThirdPartySourceDraft) -> Void) {
+@@ -664,6 +666,21 @@
+             }
+         }
+         .navigationViewStyle(.stack)
++        .fullScreenCover(isPresented: $showScriptEditor) {
++            ScriptTextEditorSheet(text: $draft.scriptText)
++        }
++    }
++
++    private var showsScriptSection: Bool {
++        draft.kind.lowercased().contains("script") || !draft.scriptText.isEmpty
++    }
++
++    private var scriptSummary: String {
++        let text = draft.scriptText
++        if text.isEmpty { return sonicoveLocalized("空", "Empty") }
++        let kb = max(1, text.utf8.count / 1024)
++        let lines = text.reduce(into: 1) { count, ch in if ch == "\n" { count += 1 } }
++        return "\(kb) KB · \(lines) " + sonicoveLocalized("行", "lines")
+     }
+ 
+     private var editorCard: some View {
+@@ -735,26 +752,36 @@
+                     .background { SonicoveSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
+             }
+ 
+-            if draft.kind.lowercased().contains("script") || !draft.scriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
++            if showsScriptSection {
+                 VStack(alignment: .leading, spacing: 8) {
+-                    Text(sonicoveLocalized("脚本内容", "Script Content"))
++                    HStack {
++                        Text(sonicoveLocalized("脚本内容", "Script Content"))
++                            .font(SonicoveFont.appFont(13, .semibold))
++                            .foregroundStyle(Color.sonicoveLabel)
++                        Spacer()
++                        Text(scriptSummary)
++                            .font(SonicoveFont.appFont(11))
++                            .foregroundStyle(Color.sonicoveComment)
++                    }
++                    // 大脚本直接放进 TextEditor 会让编辑页卡住，改为在单独页面用 UITextView 编辑。
++                    Button {
++                        showScriptEditor = true
++                    } label: {
++                        HStack(spacing: 10) {
++                            Image(systemName: "chevron.left.forwardslash.chevron.right")
++                            Text(sonicoveLocalized("查看 / 编辑脚本", "View / Edit Script"))
++                            Spacer()
++                            Image(systemName: "chevron.right")
++                                .font(.system(size: 11, weight: .semibold))
++                        }
+                         .font(SonicoveFont.appFont(13, .semibold))
+                         .foregroundStyle(Color.sonicoveLabel)
+-                    ZStack(alignment: .topLeading) {
+-                        TextEditor(text: $draft.scriptText)
+-                            .frame(minHeight: 180)
+-                            .padding(8)
+-                            .background(Color.clear)
+-                            .modifier(ScrollContentBackgroundHidden())
+-                        if draft.scriptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+-                            Text(sonicoveLocalized("粘贴 LX / Baka 风格 JS 音源脚本", "Paste LX / Baka style JS source script"))
+-                                .font(SonicoveFont.appFont(12))
+-                                .foregroundStyle(Color.sonicoveComment.opacity(0.85))
+-                                .padding(.horizontal, 14)
+-                                .padding(.vertical, 16)
+-                        }
+-                    }
+-                    .background { SonicoveSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
++                        .padding(.horizontal, 12)
++                        .padding(.vertical, 14)
++                        .contentShape(Rectangle())
++                        .background { SonicoveSurface(shape: RoundedRectangle(cornerRadius: 14, style: .continuous)) }
++                    }
++                    .buttonStyle(.plain)
+                 }
+             }
+ 
+@@ -845,3 +872,76 @@
+         }
+     }
+ }
++
++/// 大体积脚本的独立编辑页：用 UITextView 承载，避免 SwiftUI TextEditor 在几十上百 KB 文本上卡死。
++private struct ScriptTextEditorSheet: View {
++    @Environment(\.dismiss) private var dismiss
++    @Binding var text: String
++    @State private var workingText: String
++
++    init(text: Binding<String>) {
++        _text = text
++        _workingText = State(initialValue: text.wrappedValue)
++    }
++
++    var body: some View {
++        NavigationView {
++            ScriptTextView(text: $workingText)
++                .background(GlassBackdrop())
++                .navigationTitle(sonicoveLocalized("编辑脚本", "Edit Script"))
++                .navigationBarTitleDisplayMode(.inline)
++                .toolbar {
++                    ToolbarItem(placement: .confirmationAction) {
++                        Button(sonicoveLocalized("保存", "Save")) {
++                            text = workingText
++                            dismiss()
++                        }
++                    }
++                    ToolbarItem(placement: .cancellationAction) {
++                        Button(sonicoveLocalized("取消", "Cancel")) { dismiss() }
++                    }
++                }
++        }
++        .navigationViewStyle(.stack)
++    }
++}
++
++private struct ScriptTextView: UIViewRepresentable {
++    @Binding var text: String
++
++    func makeCoordinator() -> Coordinator { Coordinator(text: $text) }
++
++    func makeUIView(context: Context) -> UITextView {
++        let view = UITextView()
++        view.delegate = context.coordinator
++        view.font = UIFont.monospacedSystemFont(ofSize: 12, weight: .regular)
++        view.textColor = UIColor.label
++        view.backgroundColor = .clear
++        view.autocorrectionType = .no
++        view.autocapitalizationType = .none
++        view.smartQuotesType = .no
++        view.smartDashesType = .no
++        view.smartInsertDeleteType = .no
++        view.spellCheckingType = .no
++        view.textContainerInset = UIEdgeInsets(top: 12, left: 8, bottom: 12, right: 8)
++        view.text = text
++        return view
++    }
++
++    func updateUIView(_ uiView: UITextView, context: Context) {
++        guard uiView.markedTextRange == nil, uiView.text != text else { return }
++        uiView.text = text
++    }
++
++    final class Coordinator: NSObject, UITextViewDelegate {
++        private let text: Binding<String>
++
++        init(text: Binding<String>) {
++            self.text = text
++        }
++
++        func textViewDidChange(_ textView: UITextView) {
++            text.wrappedValue = textView.text
++        }
++    }
++}
 diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 --- a/Sonicove/UnblockService.swift
 +++ b/Sonicove/UnblockService.swift
@@ -2190,6 +2431,17 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 diff --git a/project.yml b/project.yml
 --- a/project.yml
 +++ b/project.yml
+@@ -25,8 +25,8 @@
+     settings:
+       base:
+         PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app
+-        MARKETING_VERSION: "1.7.49"
+-        CURRENT_PROJECT_VERSION: "55"
++        MARKETING_VERSION: "0.0.1"
++        CURRENT_PROJECT_VERSION: "1"
+         TARGETED_DEVICE_FAMILY: "1,2"
+         SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
+         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 @@ -34,7 +34,7 @@
      info:
        path: Sonicove/Info.plist
