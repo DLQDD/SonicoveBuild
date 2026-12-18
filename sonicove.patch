@@ -2,7 +2,7 @@ diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsM
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/LockScreenLyricsManager.swift
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,260 @@
 +import ActivityKit
 +import Foundation
 +
@@ -14,6 +14,7 @@ new file mode 100644
 +    private var activity: Activity<SonicoveNowPlayingAttributes>?
 +    private var songKey: String?
 +    private var lines: [LyricLine] = []
++    private var lyricsLoaded = false
 +    private var lyricsTask: Task<Void, Never>?
 +    private var lastSignature: String = ""
 +    private var lastState: SonicoveNowPlayingAttributes.ContentState?
@@ -70,6 +71,7 @@ new file mode 100644
 +        if songKey != song.identityKey {
 +            songKey = song.identityKey
 +            lines = []
++            lyricsLoaded = false
 +            lastSignature = ""
 +            lastState = nil
 +            loadLyrics(for: song)
@@ -84,6 +86,7 @@ new file mode 100644
 +        pushWorkItem = nil
 +        songKey = nil
 +        lines = []
++        lyricsLoaded = false
 +        lastSignature = ""
 +        lastState = nil
 +        pendingSong = nil
@@ -102,13 +105,14 @@ new file mode 100644
 +
 +        let state = SonicoveNowPlayingAttributes.ContentState(
 +            isPlaying: pendingIsPlaying,
++            lyricsLoaded: lyricsLoaded,
 +            lyricLine: line?.text ?? "",
 +            lyricTranslation: line?.translation ?? "",
 +            nextLyricLine: nextLine?.text ?? "",
 +            elapsed: pendingProgress,
 +            duration: max(pendingDuration, song.duration)
 +        )
-+        let signature = "\(song.identityKey)|\(state.isPlaying)|\(state.lyricLine)|\(state.lyricTranslation)|\(state.nextLyricLine)|\(song.name)|\(song.artists)"
++        let signature = "\(song.identityKey)|\(state.isPlaying)|\(state.lyricsLoaded)|\(state.lyricLine)|\(state.lyricTranslation)|\(state.nextLyricLine)|\(song.name)|\(song.artists)"
 +        if signature == lastSignature { return }
 +        lastSignature = signature
 +        lastState = state
@@ -125,7 +129,8 @@ new file mode 100644
 +    private func commit(state: SonicoveNowPlayingAttributes.ContentState, song: Song) {
 +        if let activity, activity.activityState == .active {
 +            Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
-+        } else {
++        } else if state.isPlaying {
++            // 只有正在播放时才弹出实时活动；暂停状态不主动新建卡片。
 +            activity = nil
 +            startActivity(song: song, state: state)
 +        }
@@ -211,8 +216,9 @@ new file mode 100644
 +    }
 +
 +    private func applyLyrics(_ parsed: [LyricLine], for identity: String) {
-+        guard songKey == identity, !parsed.isEmpty else { return }
-+        lines = parsed.sorted { $0.time < $1.time }
++        guard songKey == identity else { return }
++        lyricsLoaded = true
++        lines = parsed.isEmpty ? [] : parsed.sorted { $0.time < $1.time }
 +        lastSignature = ""
 +        pushIfNeeded()
 +    }
@@ -247,11 +253,12 @@ new file mode 100644
 +            }
 +            return []
 +        }
-+        if let (lrc, tlyric, yrc) = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id), let lrc {
++        if let result = try? await NetEaseAPI.shared.lyricWithTranslation(id: song.id) {
++            let lrc = result.lrc ?? ""
 +            if !lrc.isEmpty {
-+                LyricsCache.shared.save(lyric: lrc, translation: tlyric, wordTiming: yrc, wordFormat: .neteaseYRC, for: cacheKey)
++                LyricsCache.shared.save(lyric: lrc, translation: result.tlyric, wordTiming: result.yrc, wordFormat: .neteaseYRC, for: cacheKey)
 +            }
-+            return LyricParser.parse(lrc, translationRaw: tlyric, wordRaw: yrc, wordFormat: .neteaseYRC)
++            return LyricParser.parse(lrc, translationRaw: result.tlyric, wordRaw: result.yrc, wordFormat: .neteaseYRC)
 +        }
 +        return []
 +    }
@@ -547,7 +554,7 @@ diff --git a/SonicoveLiveActivity/SonicoveLiveActivity.swift b/SonicoveLiveActiv
 +            }
 +
 +            if state.lyricLine.isEmpty {
-+                Text(state.isPlaying ? "♪ 纯音乐，请欣赏" : "已暂停")
++                Text(state.lyricsLoaded ? (state.isPlaying ? "♪ 纯音乐，请欣赏" : "已暂停") : "歌词加载中…")
 +                    .font(.system(size: 15, weight: .medium))
 +                    .foregroundStyle(.white.opacity(0.72))
 +                    .lineLimit(1)
@@ -590,7 +597,7 @@ diff --git a/SonicoveLiveActivity/SonicoveLiveActivity.swift b/SonicoveLiveActiv
 diff --git a/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift b/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift
 --- a/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift
 +++ b/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift
-@@ -1,8 +1,18 @@
+@@ -1,8 +1,20 @@
  import ActivityKit
 +import Foundation
  
@@ -598,6 +605,8 @@ diff --git a/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift b/Son
  struct SonicoveNowPlayingAttributes: ActivityAttributes {
      struct ContentState: Codable, Hashable {
          let isPlaying: Bool
++        /// 歌词是否已经加载完成（未加载完时锁屏显示「歌词加载中…」）
++        let lyricsLoaded: Bool
 +        /// 当前歌词句（纯音乐或无歌词时为空）
 +        let lyricLine: String
 +        /// 当前歌词句的翻译（多为空）
