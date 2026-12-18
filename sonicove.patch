@@ -1,3 +1,81 @@
+diff --git a/Sonicove/AdditionalCatalogSearchAPI.swift b/Sonicove/AdditionalCatalogSearchAPI.swift
+--- a/Sonicove/AdditionalCatalogSearchAPI.swift
++++ b/Sonicove/AdditionalCatalogSearchAPI.swift
+@@ -251,25 +251,56 @@
+     static func playlistSongs(source: SongSource, id: Int) async throws -> [Song] {
+         switch source {
+         case .kuwo:
+-            var components = URLComponents(string: "https://nplserver.kuwo.cn/pl.svc")!
+-            components.queryItems = [
+-                URLQueryItem(name: "op", value: "getlistinfo"),
+-                URLQueryItem(name: "pid", value: String(id)),
+-                URLQueryItem(name: "pn", value: "0"),
+-                URLQueryItem(name: "rn", value: "1000"),
+-                URLQueryItem(name: "encode", value: "utf8"),
+-                URLQueryItem(name: "keyset", value: "pl2012"),
+-                URLQueryItem(name: "identity", value: "kuwo"),
+-                URLQueryItem(name: "pcmp4", value: "1"),
+-                URLQueryItem(name: "vipver", value: "MUSIC_9.0.5.0_W1"),
+-                URLQueryItem(name: "newver", value: "1"),
+-            ]
+-            let root = try await fetchObject(components.url!, headers: ["Referer": "https://www.kuwo.cn/", "User-Agent": browserUserAgent])
+-            return dictionaries(in: root["musiclist"] ?? root["songlist"] ?? root["tracks"] ?? root["list"] ?? root["data"]).compactMap(kuwoSong)
++            // 酷我 pl.svc 用 pn（起始偏移）+ rn（每页数量）翻页，只取一页会把大歌单截断。
++            var songs: [Song] = []
++            var seen = Set<String>()
++            let pageSize = 500
++            var pn = 0
++            var total: Int?
++            while songs.count < 10_000, pn < 30_000 {
++                var components = URLComponents(string: "https://nplserver.kuwo.cn/pl.svc")!
++                components.queryItems = [
++                    URLQueryItem(name: "op", value: "getlistinfo"),
++                    URLQueryItem(name: "pid", value: String(id)),
++                    URLQueryItem(name: "pn", value: String(pn)),
++                    URLQueryItem(name: "rn", value: String(pageSize)),
++                    URLQueryItem(name: "encode", value: "utf8"),
++                    URLQueryItem(name: "keyset", value: "pl2012"),
++                    URLQueryItem(name: "identity", value: "kuwo"),
++                    URLQueryItem(name: "pcmp4", value: "1"),
++                    URLQueryItem(name: "vipver", value: "MUSIC_9.0.5.0_W1"),
++                    URLQueryItem(name: "newver", value: "1"),
++                ]
++                let root = try await fetchObject(components.url!, headers: ["Referer": "https://www.kuwo.cn/", "User-Agent": browserUserAgent])
++                if total == nil, let t = int(root["total"]), t > 0 { total = t }
++                let items = dictionaries(in: root["musiclist"] ?? root["songlist"] ?? root["tracks"] ?? root["list"] ?? root["data"])
++                if items.isEmpty { break }
++                let batch = items.compactMap(kuwoSong)
++                let before = songs.count
++                for song in batch where seen.insert(song.identityKey).inserted { songs.append(song) }
++                if songs.count == before { break }
++                pn += items.count
++                if let total, pn >= total { break }
++            }
++            return songs
+         case .migu:
+-            let url = URL(string: "https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?pageNo=1&pageSize=1000&playlistId=\(id)")!
+-            let root = try await fetchObject(url, headers: ["Referer": "https://m.music.migu.cn/", "User-Agent": browserUserAgent])
+-            return dictionaries(in: root["songList"] ?? root["songlist"] ?? root["tracks"] ?? root["list"] ?? root["data"]).compactMap(miguSong)
++            // 咪咕歌单接口也是分页的，逐页取到没有新歌为止。
++            var songs: [Song] = []
++            var seen = Set<String>()
++            let pageSize = 200
++            var pageNo = 1
++            while songs.count < 10_000, pageNo <= 60 {
++                let url = URL(string: "https://app.c.nf.migu.cn/MIGUM3.0/resource/playlist/song/v2.0?pageNo=\(pageNo)&pageSize=\(pageSize)&playlistId=\(id)")!
++                let root = try await fetchObject(url, headers: ["Referer": "https://m.music.migu.cn/", "User-Agent": browserUserAgent])
++                let items = dictionaries(in: root["songList"] ?? root["songlist"] ?? root["tracks"] ?? root["list"] ?? root["data"])
++                if items.isEmpty { break }
++                let batch = items.compactMap(miguSong)
++                let before = songs.count
++                for song in batch where seen.insert(song.identityKey).inserted { songs.append(song) }
++                if songs.count == before { break }
++                pageNo += 1
++            }
++            return songs
+         default:
+             throw AdditionalCatalogSearchError.invalidResponse
+         }
 diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
 --- a/Sonicove/CarPlaySupport.swift
 +++ b/Sonicove/CarPlaySupport.swift
@@ -869,6 +947,18 @@ diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swi
                      .font(.system(size: 16))
                      .foregroundStyle(.white.opacity(0.6))
                      .lineLimit(1)
+diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
+--- a/Sonicove/DiscoverView.swift
++++ b/Sonicove/DiscoverView.swift
+@@ -2888,7 +2888,7 @@
+             errorMessage = nil
+         }
+         do {
+-            let songs = try await KugouMusicAPI.shared.rankSongs(rankID: topList.id)
++            let songs = try await KugouMusicAPI.shared.rankSongs(rankID: topList.id, limit: 500)
+             if !songs.isEmpty {
+                 tracks = songs
+                 cache.save(songs, for: cacheKey)
 diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
 --- a/Sonicove/DownloadManager.swift
 +++ b/Sonicove/DownloadManager.swift
@@ -884,7 +974,89 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
 diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
 --- a/Sonicove/KugouMusicAPI.swift
 +++ b/Sonicove/KugouMusicAPI.swift
-@@ -1375,14 +1375,14 @@
+@@ -966,14 +966,13 @@
+ 
+     private func upstreamRankSongs(rankID: Int, limit: Int) async throws -> [Song] {
+         let target = max(limit, 1)
+-        // The KMR endpoint may cap a response at roughly 20 rows regardless of
+-        // pagesize, so a single request silently truncates chart details.
++        // 实测 KMR rank/audio 按 page 翻页、pagesize 最大 300；之前用 ceil(target/30)+2 估页数，
++        // 配合排行榜详情默认只取 100 首，TOP500 这类榜单只显示了前 100 首。
+         let pageSize = min(max(target, 1), 100)
+-        let pageCount = max(1, min(50, Int(ceil(Double(target) / 30.0)) + 2))
+         var songs: [Song] = []
+         var seen = Set<String>()
+ 
+-        for page in 1...pageCount {
++        for page in 1...60 {
+             let response = try await upstreamRequest(
+                 "/openapi/kmr/v2/rank/audio",
+                 method: "POST",
+@@ -1002,8 +1001,7 @@
+                 songs.append(song)
+                 if songs.count >= target { return Array(songs.prefix(target)) }
+             }
+-            // Some server-side chart variants repeat page one when they do not
+-            // support pagination. Stop instead of issuing identical requests.
++            // 部分榜单变体不支持分页会重复返回第一页，没有新增就停。
+             if songs.count == before { break }
+         }
+ 
+@@ -1011,7 +1009,7 @@
+     }
+ 
+     /// 酷狗官方排行榜歌曲。
+-    func rankSongs(rankID: Int, limit: Int = 100) async throws -> [Song] {
++    func rankSongs(rankID: Int, limit: Int = 500) async throws -> [Song] {
+         let target = max(limit, 1)
+         let upstream = (try? await upstreamRankSongs(rankID: rankID, limit: target)) ?? []
+         if !upstream.isEmpty {
+@@ -1332,16 +1330,17 @@
+     private func modernPlaylistSongs(globalCollectionID: String) async throws -> [Song] {
+         let pageSize = 300
+         let maxSongs = 10_000
++        var beginIdx = 0
+         var page = 1
+         var result: [Song] = []
+         var seen = Set<String>()
+ 
+-        repeat {
++        while result.count < maxSongs, page <= 100 {
+             let response = try await upstreamRequest(
+                 "/pubsongs/v2/get_other_list_file_nofilt",
+                 params: [
+                     "area_code": "1",
+-                    "begin_idx": "\((page - 1) * pageSize)",
++                    "begin_idx": "\(beginIdx)",
+                     "plat": "1",
+                     "type": "1",
+                     "mode": "1",
+@@ -1357,16 +1356,21 @@
+             )
+             let batch = raw.compactMap(Self.mapCompleteTrack)
+             SonicoveLogger.shared.log(
+-                "酷狗新版歌单歌曲：globalID=\(globalCollectionID) page=\(page) 返回 \(batch.count) 首",
++                "酷狗新版歌单歌曲：globalID=\(globalCollectionID) page=\(page) begin=\(beginIdx) 返回 \(batch.count) 首",
+                 level: .debug
+             )
++            if batch.isEmpty { break }
++            let before = result.count
+             for song in batch where seen.insert(song.identityKey).inserted {
+                 result.append(song)
+                 if result.count >= maxSongs { return Array(result.prefix(maxSongs)) }
+             }
+-            if batch.count < pageSize { break }
++            // 服务端可能把单页上限压到比 pagesize 小（实测 100 首）：以前“不足一页就停”
++            // 会把大歌单截断。改为按实际返回数量往后翻，直到没有新歌为止。
++            if result.count == before { break }
++            beginIdx += batch.count
+             page += 1
+-        } while page <= maxSongs / pageSize
++        }
+ 
+         SonicoveLogger.shared.log(
+             "酷狗新版歌单歌曲：globalID=\(globalCollectionID) 最终返回 \(result.count) 首",
+@@ -1375,14 +1379,14 @@
          return result
      }
  
@@ -901,7 +1073,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
             let completed = try? await completePlaybackMetadata(for: song) {
              primary = completed.kugouHash ?? primary
              qualityHashes = completed.kugouQualityHashes ?? qualityHashes
-@@ -1390,16 +1390,16 @@
+@@ -1390,16 +1394,16 @@
              albumId = completed.kugouAlbumId ?? albumId
              SonicoveLogger.shared.log("酷狗播放元数据补齐：\(song.name) hash=\((primary ?? "").isEmpty ? "无" : "有") albumAudioId=\(albumAudioId ?? "")", level: .debug)
          }
@@ -921,7 +1093,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let auth = KugouMusicAuth.shared
          let vipTypes = Self.vipTypeCandidates(auth.vipType, loggedIn: auth.isLoggedIn)
          var lastCode = 0
-@@ -1414,17 +1414,19 @@
+@@ -1414,17 +1418,19 @@
                  SonicoveLogger.shared.log("酷狗 KuGouMusicApi 播放地址命中：hash=\(hash.prefix(8))", level: .debug)
                  return url
              }
@@ -951,7 +1123,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
                  }
              }
              // 酷狗新版客户端使用 v5/url。旧版 i/v2 在部分新曲和会员曲目上
-@@ -1442,10 +1444,13 @@
+@@ -1442,10 +1448,13 @@
                      return url
                  }
              }
@@ -969,7 +1141,65 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          }
          let vipTypeText = vipTypes.map(String.init).joined(separator: "/")
          SonicoveLogger.shared.log("酷狗播放地址为空：hash候选=\(hashes.count) vipType=\(vipTypeText) 已登录=\(auth.isLoggedIn ? "是" : "否") token=\(auth.token.isEmpty ? "无" : "有") dfid=\(auth.dfid.isEmpty ? "无" : "有") status=\(lastStatus) code=\(lastCode)", level: .debug)
-@@ -2427,8 +2432,25 @@
+@@ -2251,6 +2260,9 @@
+ 
+     private static func mapCompleteTrack(_ raw: [String: Any]) -> Song? {
+         var normalized = raw
++        let audioInfo = raw["audio_info"] as? [String: Any] ?? raw["audioInfo"] as? [String: Any] ?? [:]
++        let albumInfo = raw["album_info"] as? [String: Any] ?? raw["albumInfo"] as? [String: Any] ?? [:]
++        let deprecated = raw["deprecated"] as? [String: Any] ?? [:]
+         if normalized["singername"] == nil,
+            let authors = raw["authors"] as? [[String: Any]] {
+             let names = authors.compactMap { author -> String? in
+@@ -2259,16 +2271,24 @@
+             }
+             if !names.isEmpty { normalized["singername"] = names.joined(separator: " / ") }
+         }
+-        normalized["songname"] = raw["SongName"] ?? raw["FileName"] ?? raw["songname"]
++        normalized["songname"] = raw["SongName"] ?? raw["FileName"] ?? raw["songname"] ?? raw["name"]
+         normalized["filename"] = raw["FileName"] ?? raw["SongName"] ?? raw["filename"]
+         normalized["singername"] = raw["SingerName"] ?? raw["singername"] ?? normalized["singername"]
+-        normalized["album_name"] = raw["AlbumName"] ?? raw["album_name"]
++        normalized["album_name"] = raw["AlbumName"] ?? raw["album_name"] ?? albumInfo["album_name"]
+         normalized["hash"] = raw["FileHash"] ?? raw["Hash"] ?? raw["hash"]
+         normalized["mixsongid"] = raw["MixSongID"] ?? raw["mixsongid"] ?? raw["audio_id"] ?? raw["audioid"] ?? raw["encrypt_id"]
+         normalized["audio_id"] = raw["audio_id"] ?? raw["audioid"] ?? raw["encrypt_id"]
+-        normalized["album_id"] = raw["AlbumID"] ?? raw["album_id"]
+-        normalized["duration"] = raw["Duration"] ?? raw["duration"] ?? raw["timeLen"] ?? raw["timelength"]
+-        normalized["album_sizable_cover"] = raw["Image"] ?? raw["ImageUrl"] ?? raw["AlbumImg"] ?? raw["album_sizable_cover"]
++        normalized["album_audio_id"] = raw["album_audio_id"] ?? raw["albumAudioId"] ?? normalized["mixsongid"]
++        normalized["album_id"] = raw["AlbumID"] ?? raw["album_id"] ?? albumInfo["album_id"]
++        // 排行榜 / 客户端接口（KMR 等）没有顶层时长字段，时长藏在 audio_info.duration_*（毫秒）
++        // 或 deprecated.duration（秒），漏读会让列表里全部显示 0:00。
++        let durationCandidates: [Any?] = [
++            raw["Duration"], raw["duration"], raw["timeLen"], raw["timelength"], raw["timelen"],
++            audioInfo["duration_high"], audioInfo["duration_super"], audioInfo["duration_flac"],
++            audioInfo["duration_320"], audioInfo["duration_128"], deprecated["duration"],
++        ]
++        normalized["duration"] = durationCandidates.compactMap { $0 }.first
++        normalized["album_sizable_cover"] = raw["Image"] ?? raw["ImageUrl"] ?? raw["AlbumImg"] ?? raw["album_sizable_cover"] ?? albumInfo["sizable_cover"]
+         normalized["pay_type"] = raw["PayType"] ?? raw["Privilege"] ?? raw["pay_type"]
+         normalized["feetype"] = raw["FeeType"] ?? raw["feetype"]
+         normalized["privilege"] = raw["Privilege"] ?? raw["privilege"]
+@@ -2414,11 +2434,13 @@
+     }
+ 
+     private static func qualityHashes(raw: [String: Any], trans: [String: Any]) -> [String: String] {
++        let audioInfo = raw["audio_info"] as? [String: Any] ?? raw["audioInfo"] as? [String: Any] ?? [:]
++        let deprecated = raw["deprecated"] as? [String: Any] ?? [:]
+         let values: [(String, String)] = [
+-            ("standard", string(raw["128hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"] ?? trans["ogg_128_hash"])),
+-            ("exhigh", string(raw["320hash"] ?? raw["HQFileHash"] ?? trans["ogg_320_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
+-            ("lossless", string(raw["sqhash"] ?? raw["SQFileHash"] ?? raw["flac_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
+-            ("hires", string(raw["hrhash"] ?? raw["high_hash"] ?? raw["sqhash"] ?? raw["SQFileHash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
++            ("standard", string(raw["128hash"] ?? audioInfo["hash_128"] ?? deprecated["hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"] ?? trans["ogg_128_hash"])),
++            ("exhigh", string(raw["320hash"] ?? audioInfo["hash_320"] ?? raw["HQFileHash"] ?? trans["ogg_320_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
++            ("lossless", string(raw["sqhash"] ?? audioInfo["hash_flac"] ?? raw["SQFileHash"] ?? raw["flac_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
++            ("hires", string(raw["hrhash"] ?? audioInfo["hash_high"] ?? audioInfo["hash_super"] ?? raw["high_hash"] ?? raw["sqhash"] ?? raw["SQFileHash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
+         ]
+         var result: [String: String] = [:]
+         for (key, value) in values where !value.isEmpty {
+@@ -2427,8 +2449,25 @@
          return result
      }
  
@@ -2827,6 +3057,19 @@ diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
                      .font(SonicoveFont.appFont(10))
                      .foregroundStyle(palette.secondary.opacity(0.85))
                      .lineLimit(1)
+diff --git a/Sonicove/PlaylistView.swift b/Sonicove/PlaylistView.swift
+--- a/Sonicove/PlaylistView.swift
++++ b/Sonicove/PlaylistView.swift
+@@ -170,6 +170,9 @@
+                     tracks = favorites.qqFavoriteSongs
+                     SonicoveLogger.shared.log("QQ 我的喜欢页面网络结果为空，使用本地收藏回退 count=\(tracks.count)", level: tracks.isEmpty ? .warn : .info)
+                 }
++            } else if playlist.source == .qishui {
++                let rawID = playlist.qishuiPlaylistID ?? String(playlist.id)
++                tracks = try await QishuiBridge.playlistSongs(playlistID: rawID, type: 4)
+             } else if playlist.source == .kuwo || playlist.source == .migu {
+                 tracks = try await AdditionalCatalogSearchAPI.playlistSongs(source: playlist.source, id: playlist.id)
+             } else {
 diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
 --- a/Sonicove/ProfileView.swift
 +++ b/Sonicove/ProfileView.swift
@@ -3359,6 +3602,85 @@ diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
          var seenBRs = Set<String>()
          var attemptedBRs: [String] = []
          for br in fallbackBRs where seenBRs.insert(br).inserted {
+@@ -1295,17 +1298,29 @@
+         return normalized.contains("mv") || name.contains("有声") || name.contains("电台")
+     }
+ 
+-    /// 某个峰尖榜的歌曲列表
+-    func topListSongs(topid: Int, limit: Int = 30) async throws -> [Song] {
+-        let url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?format=json&page=detail&type=top&topid=\(topid)&song_begin=0&song_num=\(limit)"
+-        let json = try await get(url)
+-        let list = json["songlist"] as? [[String: Any]] ?? []
+-        return list.compactMap { item -> Song? in
+-            if let data = item["data"] as? [String: Any] {
+-                return song(from: data)
+-            }
+-            return song(from: item)
+-        }
++    /// 某个巅峰榜/排行榜的歌曲列表（分页拉取完整列表，不再只取第一页 30 首）
++    func topListSongs(topid: Int, limit: Int = 300) async throws -> [Song] {
++        let target = max(limit, 1)
++        let pageSize = 100
++        var songs: [Song] = []
++        var seen = Set<String>()
++        var begin = 0
++        while songs.count < target {
++            let url = "https://c.y.qq.com/v8/fcg-bin/fcg_v8_toplist_cp.fcg?format=json&page=detail&type=top&topid=\(topid)&song_begin=\(begin)&song_num=\(pageSize)"
++            guard let json = try? await get(url),
++                  let list = json["songlist"] as? [[String: Any]], !list.isEmpty else { break }
++            var added = 0
++            for item in list {
++                let raw = (item["data"] as? [String: Any]) ?? item
++                guard let parsed = song(from: raw), seen.insert(parsed.identityKey).inserted else { continue }
++                songs.append(parsed)
++                added += 1
++                if songs.count >= target { break }
++            }
++            if added == 0 { break }
++            begin += list.count
++        }
++        return Array(songs.prefix(target))
+     }
+ 
+     /// QQ 每日推荐：登录账号优先使用 QQ 个性化猜你喜欢接口。
+@@ -2036,15 +2051,15 @@
+     }
+ 
+     /// 加载 QQ 普通歌单的全部歌曲。QQ 单次接口最多返回约 300 首，
+-    /// 这里按 song_begin 分页，直到接口返回不足一页或没有新歌曲。
++    /// 这里按 song_begin 分页，直到接口返回空或没有新歌曲。
+     private func playlistSongsUnlimited(listID: Int) async throws -> [Song] {
+         if listID == Self.qqLikedPlaylistID {
+             return try await favoriteSongs(limit: 0)
+         }
+ 
+-        let pageSize = 300
+-        let firstPage = try await playlistSongs(listID: listID, preferredCookie: nil, limit: pageSize)
+-        guard firstPage.count >= pageSize else { return firstPage }
++        let pageSize = 100
++        let firstPage = try await playlistSongs(listID: listID, preferredCookie: nil, limit: 1000)
++        guard !firstPage.isEmpty else { return firstPage }
+ 
+         let qqAuth = QQMusicAuth.shared
+         let cookie = qqAuth.isLoggedIn ? qqAuth.playlistCookieHeader : ""
+@@ -2053,7 +2068,7 @@
+         var seen = Set(firstPage.map(\.identityKey))
+         var begin = firstPage.count
+ 
+-        while true {
++        while songs.count < 10_000, begin < 20_000 {
+             let detailURL = "https://c.y.qq.com/qzone/fcgi-bin/fcg_ucc_getcdinfo_byids_cp.fcg?type=1&json=1&utf8=1&onlysong=0&new_format=1&disstid=\(listID)&loginUin=\(loginUin)&hostUin=0&song_begin=\(begin)&song_num=\(pageSize)&format=json&inCharset=utf8&outCharset=utf-8&notice=0&platform=yqq.json&needNewCode=0"
+             guard let detailJson = try? await get(detailURL, referer: "https://y.qq.com/n/yqq/playlist", cookie: cookie),
+                   let cdlist = detailJson["cdlist"] as? [[String: Any]],
+@@ -2067,7 +2082,7 @@
+             let newSongs = pageSongs.filter { seen.insert($0.identityKey).inserted }
+             songs.append(contentsOf: newSongs)
+             SonicoveLogger.shared.log("QQ 歌单无上限分页 listID=\(listID) begin=\(begin) raw=\(songlist.count) new=\(newSongs.count) total=\(songs.count)", level: .debug)
+-            if songlist.count < pageSize || newSongs.isEmpty { break }
++            if newSongs.isEmpty { break }
+             begin += songlist.count
+         }
+         return songs
 diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
 --- a/Sonicove/RecordPlayerView.swift
 +++ b/Sonicove/RecordPlayerView.swift
@@ -4255,8 +4577,8 @@ diff --git a/project.yml b/project.yml
          PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
-+        MARKETING_VERSION: "0.0.1"
-+        CURRENT_PROJECT_VERSION: "1"
++        MARKETING_VERSION: "0.0.2"
++        CURRENT_PROJECT_VERSION: "2"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
