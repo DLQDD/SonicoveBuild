@@ -3697,6 +3697,18 @@ diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
              begin += songlist.count
          }
          return songs
+diff --git a/Sonicove/Qishui/QishuiSupport.swift b/Sonicove/Qishui/QishuiSupport.swift
+--- a/Sonicove/Qishui/QishuiSupport.swift
++++ b/Sonicove/Qishui/QishuiSupport.swift
+@@ -34,7 +34,7 @@
+ /// 钥匙串服务名。汽水会话、QQ / 酷狗凭证都写在这里，不落 UserDefaults。
+ enum SonicoveIdentity {
+     static func keychainService(_ suffix: String) -> String {
+-        "com.sonicove.app.\(suffix)"
++        "com.music.app.\(suffix)"
+     }
+ }
+ 
 diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
 --- a/Sonicove/RecordPlayerView.swift
 +++ b/Sonicove/RecordPlayerView.swift
@@ -4587,14 +4599,16 @@ deleted file mode 100644
 diff --git a/project.yml b/project.yml
 --- a/project.yml
 +++ b/project.yml
-@@ -25,8 +25,8 @@
+@@ -24,9 +24,9 @@
+         name: QishuiAssets
      settings:
        base:
-         PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app
+-        PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
-+        MARKETING_VERSION: "0.0.2"
-+        CURRENT_PROJECT_VERSION: "2"
++        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
++        MARKETING_VERSION: "0.0.3"
++        CURRENT_PROJECT_VERSION: "3"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
