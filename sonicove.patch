@@ -335,7 +335,7 @@ diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
 diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenceStore.swift
 --- a/Sonicove/PlatformPreferenceStore.swift
 +++ b/Sonicove/PlatformPreferenceStore.swift
-@@ -142,52 +142,118 @@
+@@ -142,52 +142,176 @@
      }
  }
  
@@ -343,6 +343,14 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 +    static var defaultValue: CGFloat = 0
 +    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
 +        value = max(value, nextValue())
++    }
++}
++
++private struct PlatformPickerRowHeightReader: View {
++    var body: some View {
++        GeometryReader { proxy in
++            Color.clear.preference(key: PlatformPickerRowHeightKey.self, value: proxy.size.height)
++        }
 +    }
 +}
 +
@@ -372,11 +380,7 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 -                            Image(systemName: provider.icon)
 -                                .font(.system(size: 18, weight: .semibold))
 -                                .frame(width: 28, height: 28)
-+                row(provider)
-+                    .background {
-+                        GeometryReader { proxy in
-+                            Color.clear.preference(key: PlatformPickerRowHeightKey.self, value: proxy.size.height)
-                         }
+-                        }
 -                        VStack(alignment: .leading, spacing: 2) {
 -                            Text(LocalizedStringKey(provider.rawValue))
 -                                .font(SonicoveFont.appFont(14, .semibold))
@@ -384,67 +388,7 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 -                                Text(LocalizedStringKey(store.isEnabled(provider) ? "已显示" : "已隐藏"))
 -                                .font(SonicoveFont.appFont(11))
 -                                .foregroundStyle(Color.sonicoveComment)
-+                    }
-+                    .offset(y: draggingRaw == provider.rawValue ? dragOffset : 0)
-+                    .zIndex(draggingRaw == provider.rawValue ? 1 : 0)
-+                    .shadow(color: .black.opacity(draggingRaw == provider.rawValue ? 0.18 : 0), radius: 8, y: 3)
-+            }
-+        }
-+        .onPreferenceChange(PlatformPickerRowHeightKey.self) { height in
-+            if height > 10 { rowHeight = height }
-+        }
-+    }
-+
-+    private func row(_ provider: SearchProvider) -> some View {
-+        let enabled = store.isEnabled(provider)
-+        return HStack(spacing: 10) {
-+            Button {
-+                SonicoveHaptics.select()
-+                store.set(provider, enabled: !enabled)
-+            } label: {
-+                HStack(spacing: 12) {
-+                    if let imageName = provider.brandImageName {
-+                        Image(imageName)
-+                            .resizable()
-+                            .scaledToFit()
-+                            .frame(width: 28, height: 28)
-+                    } else {
-+                        Image(systemName: provider.icon)
-+                            .font(.system(size: 18, weight: .semibold))
-+                            .frame(width: 28, height: 28)
-+                    }
-+                    VStack(alignment: .leading, spacing: 2) {
-+                        Text(LocalizedStringKey(provider.rawValue))
-+                            .font(SonicoveFont.appFont(14, .semibold))
-+                            .foregroundStyle(Color.sonicoveLabel)
-+                        Text(LocalizedStringKey(enabled ? "已显示" : "已隐藏"))
-+                            .font(SonicoveFont.appFont(11))
-+                            .foregroundStyle(Color.sonicoveComment)
-+                    }
-+                    Spacer()
-+                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
-+                        .font(.system(size: 20, weight: .semibold))
-+                        .foregroundStyle(enabled ? Color.sonicoveAmber : Color.sonicoveComment)
-+                }
-+                .contentShape(Rectangle())
-+            }
-+            .buttonStyle(.plain)
-+
-+            // 拖动柄：上下拖动可调整平台顺序
-+            Image(systemName: "line.3.horizontal")
-+                .font(.system(size: 16, weight: .semibold))
-+                .foregroundStyle(Color.sonicoveComment.opacity(0.7))
-+                .frame(width: 34, height: 44)
-+                .contentShape(Rectangle())
-+                .highPriorityGesture(
-+                    DragGesture(minimumDistance: 3)
-+                        .onChanged { value in
-+                            if draggingRaw != provider.rawValue {
-+                                draggingRaw = provider.rawValue
-+                                SonicoveHaptics.select()
-+                            }
-+                            dragOffset = value.translation.height
-                         }
+-                        }
 -                        Spacer()
 -                        Image(systemName: store.isEnabled(provider) ? "checkmark.circle.fill" : "circle")
 -                            .font(.system(size: 20, weight: .semibold))
@@ -459,41 +403,154 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 -                        RoundedRectangle(cornerRadius: 16, style: .continuous)
 -                            .strokeBorder(store.isEnabled(provider) ? Color.sonicoveAmber.opacity(0.35) : Color.sonicoveComment.opacity(0.12), lineWidth: 0.8)
 -                    }
--                }
++                PlatformPickerRowView(
++                    provider: provider,
++                    enabled: store.isEnabled(provider),
++                    isDragging: draggingRaw == provider.rawValue,
++                    dragOffset: draggingRaw == provider.rawValue ? dragOffset : 0,
++                    onToggle: { toggle(provider) },
++                    onDragChanged: { translation in handleDragChanged(provider, translation: translation) },
++                    onDragEnded: { translation in handleDragEnded(provider, translation: translation) }
++                )
++                .background(PlatformPickerRowHeightReader())
++            }
++        }
++        .onPreferenceChange(PlatformPickerRowHeightKey.self) { height in
++            if height > 10 { rowHeight = height }
++        }
++    }
++
++    private func toggle(_ provider: SearchProvider) {
++        SonicoveHaptics.select()
++        store.set(provider, enabled: !store.isEnabled(provider))
++    }
++
++    private func handleDragChanged(_ provider: SearchProvider, translation: CGFloat) {
++        if draggingRaw != provider.rawValue {
++            draggingRaw = provider.rawValue
++            SonicoveHaptics.select()
++        }
++        dragOffset = translation
++    }
++
++    private func handleDragEnded(_ provider: SearchProvider, translation: CGFloat) {
++        let order = store.orderedSearchProviders
++        if let from = order.firstIndex(of: provider) {
++            let step = rowHeight + rowSpacing
++            let shift = step > 0 ? Int((translation / step).rounded()) : 0
++            let target = max(0, min(order.count - 1, from + shift))
++            if target != from {
++                let destination = target > from ? target + 1 : target
++                withAnimation(.easeInOut(duration: 0.18)) {
++                    store.moveProviders(fromOffsets: IndexSet(integer: from), toOffset: destination)
+                 }
 -                .buttonStyle(.plain)
--            }
--        }
+             }
+         }
 -    }
 -}
-+                        .onEnded { value in
-+                            let order = store.orderedSearchProviders
-+                            if let from = order.firstIndex(of: provider) {
-+                                let step = rowHeight + rowSpacing
-+                                let shift = step > 0 ? Int((value.translation.height / step).rounded()) : 0
-+                                let target = max(0, min(order.count - 1, from + shift))
-+                                if target != from {
-+                                    let destination = target > from ? target + 1 : target
-+                                    withAnimation(.easeInOut(duration: 0.18)) {
-+                                        store.moveProviders(fromOffsets: IndexSet(integer: from), toOffset: destination)
-+                                    }
-+                                }
-+                            }
-+                            withAnimation(.easeInOut(duration: 0.16)) {
-+                                draggingRaw = nil
-+                                dragOffset = 0
-+                            }
-+                        }
-+                )
++        withAnimation(.easeInOut(duration: 0.16)) {
++            draggingRaw = nil
++            dragOffset = 0
++        }
++    }
++}
++
++private struct PlatformPickerRowView: View {
++    let provider: SearchProvider
++    let enabled: Bool
++    let isDragging: Bool
++    let dragOffset: CGFloat
++    let onToggle: () -> Void
++    let onDragChanged: (CGFloat) -> Void
++    let onDragEnded: (CGFloat) -> Void
++
++    var body: some View {
++        HStack(spacing: 10) {
++            toggleButton
++            dragHandle
 +        }
 +        .padding(12)
-+        .background {
++        .background(
 +            RoundedRectangle(cornerRadius: 16, style: .continuous)
-+                .fill(enabled ? Color.sonicoveAmber.opacity(0.12) : Color.primary.opacity(0.04))
-+        }
-+        .overlay {
++                .fill(fillColor)
++        )
++        .overlay(
 +            RoundedRectangle(cornerRadius: 16, style: .continuous)
-+                .strokeBorder(enabled ? Color.sonicoveAmber.opacity(0.35) : Color.sonicoveComment.opacity(0.12), lineWidth: 0.8)
++                .strokeBorder(strokeColor, lineWidth: 0.8)
++        )
++        .offset(y: dragOffset)
++        .zIndex(isDragging ? 1 : 0)
++        .shadow(color: Color.black.opacity(isDragging ? 0.18 : 0), radius: 8, y: 3)
++    }
++
++    private var fillColor: Color {
++        enabled ? Color.sonicoveAmber.opacity(0.12) : Color.primary.opacity(0.04)
++    }
++
++    private var strokeColor: Color {
++        enabled ? Color.sonicoveAmber.opacity(0.35) : Color.sonicoveComment.opacity(0.12)
++    }
++
++    private var toggleButton: some View {
++        Button(action: onToggle) {
++            toggleLabel
 +        }
++        .buttonStyle(.plain)
++    }
++
++    private var toggleLabel: some View {
++        HStack(spacing: 12) {
++            platformIcon
++            platformTexts
++            Spacer(minLength: 0)
++            checkIcon
++        }
++        .contentShape(Rectangle())
++    }
++
++    @ViewBuilder
++    private var platformIcon: some View {
++        if let imageName = provider.brandImageName {
++            Image(imageName)
++                .resizable()
++                .scaledToFit()
++                .frame(width: 28, height: 28)
++        } else {
++            Image(systemName: provider.icon)
++                .font(.system(size: 18, weight: .semibold))
++                .frame(width: 28, height: 28)
++        }
++    }
++
++    private var platformTexts: some View {
++        VStack(alignment: .leading, spacing: 2) {
++            Text(LocalizedStringKey(provider.rawValue))
++                .font(SonicoveFont.appFont(14, .semibold))
++                .foregroundStyle(Color.sonicoveLabel)
++            Text(LocalizedStringKey(enabled ? "已显示" : "已隐藏"))
++                .font(SonicoveFont.appFont(11))
++                .foregroundStyle(Color.sonicoveComment)
++        }
++    }
++
++    private var checkIcon: some View {
++        Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
++            .font(.system(size: 20, weight: .semibold))
++            .foregroundStyle(enabled ? Color.sonicoveAmber : Color.sonicoveComment)
++    }
++
++    private var dragHandle: some View {
++        Image(systemName: "line.3.horizontal")
++            .font(.system(size: 16, weight: .semibold))
++            .foregroundStyle(Color.sonicoveComment.opacity(0.7))
++            .frame(width: 34, height: 44)
++            .contentShape(Rectangle())
++            .highPriorityGesture(
++                DragGesture(minimumDistance: 3)
++                    .onChanged { value in onDragChanged(value.translation.height) }
++                    .onEnded { value in onDragEnded(value.translation.height) }
++            )
 +    }
 +}
 diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
@@ -823,7 +880,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,9 +1764,130 @@
+@@ -1740,9 +1764,131 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -900,9 +957,9 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                quality: quality,
 +                exactBR: true
 +            )
-+            guard let officialResult, let url = officialResult.url, !url.isEmpty else { return nil }
++            guard let officialResult, !officialResult.url.isEmpty else { return nil }
 +            return LadderAttempt(
-+                urlString: url,
++                urlString: officialResult.url,
 +                thirdParty: nil,
 +                qqOfficialBR: officialResult.br,
 +                attemptedQQOfficialBRs: officialResult.attemptedBRs,
@@ -945,6 +1002,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +    }
 +
 +    /// 降级链命中其它平台的同名歌曲时，替换队列里的当前曲目，保证歌名/歌词/操作一致。
++    @MainActor
 +    private func applyLadderSongSwitch(from original: Song, to target: Song) {
 +        guard target.identityKey != original.identityKey else { return }
 +        if queue.indices.contains(currentIndex) {
@@ -955,7 +1013,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
  
-@@ -2423,10 +2568,12 @@
+@@ -2423,10 +2569,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -970,7 +1028,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2620,20 @@
+@@ -2473,6 +2621,20 @@
          publishNowPlayingInfo()
      }
  
@@ -991,7 +1049,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2645,9 @@
+@@ -2484,6 +2646,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -1001,7 +1059,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2667,7 @@
+@@ -2503,6 +2668,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
