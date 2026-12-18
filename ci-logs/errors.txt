@@ -1,5 +1,3 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlatformPreferenceStore.swift:233:45: error: the compiler is unable to type-check this expression in reasonable time; try breaking up the expression into distinct sub-expressions
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerManager.swift:1839:39: error: initializer for conditional binding must have Optional type, not 'String'
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlayerManager.swift:1890:28: error: call to main actor-isolated instance method 'show(_:duration:)' in a synchronous nonisolated context
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlatformPreferenceStore.swift:210:40: error: incorrect argument labels in call (have 'fromOffsets:toOffset:', expected 'from:to:')
 ** BUILD FAILED **
 The following build commands failed:
