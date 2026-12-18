@@ -442,7 +442,7 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 +            if target != from {
 +                let destination = target > from ? target + 1 : target
 +                withAnimation(.easeInOut(duration: 0.18)) {
-+                    store.moveProviders(fromOffsets: IndexSet(integer: from), toOffset: destination)
++                    store.moveProviders(from: IndexSet(integer: from), to: destination)
                  }
 -                .buttonStyle(.plain)
              }
