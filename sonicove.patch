@@ -3066,7 +3066,7 @@ diff --git a/Sonicove/PlaylistView.swift b/Sonicove/PlaylistView.swift
                  }
 +            } else if playlist.source == .qishui {
 +                let rawID = playlist.qishuiPlaylistID ?? String(playlist.id)
-+                tracks = try await QishuiBridge.playlistSongs(playlistID: rawID, type: 4)
++                tracks = try await QishuiService.playlistSongs(playlistID: rawID, type: 4)
              } else if playlist.source == .kuwo || playlist.source == .migu {
                  tracks = try await AdditionalCatalogSearchAPI.playlistSongs(source: playlist.source, id: playlist.id)
              } else {
