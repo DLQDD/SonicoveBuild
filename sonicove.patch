@@ -2,159 +2,67 @@ diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsM
 new file mode 100644
 --- /dev/null
 +++ b/Sonicove/LockScreenLyricsManager.swift
-@@ -0,0 +1,260 @@
-+import ActivityKit
+@@ -0,0 +1,185 @@
 +import Foundation
 +
-+/// 锁屏 / 灵动岛歌词：用 Live Activity 把当前歌词句显示在锁屏（及灵动岛）上。
++/// 锁屏歌词：把当前歌词句写进系统「正在播放」（锁屏 / 控制中心里的播放小组件）的标题，
++/// 歌手栏保留「歌名 · 歌手」，与「音乐大合集」脚本的做法一致。
 +/// 由 `PlayerManager` 在刷新系统正在播放信息与播放进度时驱动。
 +final class LockScreenLyricsManager {
 +    static let shared = LockScreenLyricsManager()
 +
-+    private var activity: Activity<SonicoveNowPlayingAttributes>?
 +    private var songKey: String?
 +    private var lines: [LyricLine] = []
-+    private var lyricsLoaded = false
 +    private var lyricsTask: Task<Void, Never>?
-+    private var lastSignature: String = ""
-+    private var lastState: SonicoveNowPlayingAttributes.ContentState?
-+    private var pendingSong: Song?
-+    private var pendingProgress: Double = 0
-+    private var pendingIsPlaying = false
-+    private var pendingDuration: Double = 0
-+    private var pushWorkItem: DispatchWorkItem?
++    private var lastProgress: Double = 0
++    /// 当前歌词句（不属于当前歌曲或尚未加载时为 ""）
++    private(set) var currentText: String = ""
 +
 +    private init() {}
 +
-+    // MARK: - 对外接口
-+
-+    /// 播放状态 / 进度变化时调用；切歌时自动换歌词，停止时自动结束实时活动。
-+    func update(song: Song?, progress: Double, isPlaying: Bool, duration: Double) {
-+        if Thread.isMainThread {
-+            performUpdate(song: song, progress: progress, isPlaying: isPlaying, duration: duration)
-+        } else {
-+            DispatchQueue.main.async { [weak self] in
-+                self?.performUpdate(song: song, progress: progress, isPlaying: isPlaying, duration: duration)
-+            }
-+        }
-+    }
-+
-+    /// 关闭锁屏播放器 / 播放结束 / 清空正在播放信息时调用。
-+    func stop() {
-+        if Thread.isMainThread {
-+            performStop()
-+        } else {
-+            DispatchQueue.main.async { [weak self] in
-+                self?.performStop()
-+            }
-+        }
-+    }
-+
-+    // MARK: - 内部实现
-+
-+    private func performUpdate(song: Song?, progress: Double, isPlaying: Bool, duration: Double) {
++    /// 播放进度变化 / 切歌 / 刷新 Now Playing 时调用（主线程）。切歌会自动重新加载歌词。
++    func update(song: Song?, progress: Double) {
 +        guard let song else {
-+            performStop()
++            reset()
 +            return
 +        }
-+        // 自然播完（非暂停）时收起实时活动，避免锁屏一直停留在最后一句。
-+        if !isPlaying, duration > 1, progress > 0, progress >= duration - 0.8 {
-+            performStop()
-+            return
-+        }
-+
-+        pendingSong = song
-+        pendingProgress = progress
-+        pendingIsPlaying = isPlaying
-+        pendingDuration = duration
-+
 +        if songKey != song.identityKey {
 +            songKey = song.identityKey
 +            lines = []
-+            lyricsLoaded = false
-+            lastSignature = ""
-+            lastState = nil
++            currentText = ""
 +            loadLyrics(for: song)
 +        }
-+        pushIfNeeded()
++        lastProgress = progress
++        recomputeCurrentText()
 +    }
 +
-+    private func performStop() {
++    func reset() {
 +        lyricsTask?.cancel()
 +        lyricsTask = nil
-+        pushWorkItem?.cancel()
-+        pushWorkItem = nil
 +        songKey = nil
 +        lines = []
-+        lyricsLoaded = false
-+        lastSignature = ""
-+        lastState = nil
-+        pendingSong = nil
-+        if let activity {
-+            self.activity = nil
-+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
-+        }
++        currentText = ""
++        lastProgress = 0
 +    }
 +
-+    private func pushIfNeeded() {
-+        guard let song = pendingSong else { return }
-+        let index = lineIndex(for: pendingProgress)
++    /// 系统 Now Playing 显示用的标题与歌手：
++    /// 有歌词时标题 = 当前歌词句、歌手 = 「歌名 · 歌手」；没有歌词时保持歌名 / 歌手。
++    func nowPlayingTitleAndArtist(for song: Song) -> (title: String, artist: String) {
++        guard songKey == song.identityKey, !currentText.isEmpty else {
++            return (song.name, song.artists)
++        }
++        let artist = song.artists.isEmpty ? song.name : "\(song.name) · \(song.artists)"
++        return (currentText, artist)
++    }
++
++    // MARK: - 当前歌词句
++
++    private func recomputeCurrentText() {
++        let index = lineIndex(for: lastProgress)
 +        let line = (index >= 0 && index < lines.count) ? lines[index] : nil
-+        let nextIndex = index + 1
-+        let nextLine = (nextIndex >= 0 && nextIndex < lines.count) ? lines[nextIndex] : nil
-+
-+        let state = SonicoveNowPlayingAttributes.ContentState(
-+            isPlaying: pendingIsPlaying,
-+            lyricsLoaded: lyricsLoaded,
-+            lyricLine: line?.text ?? "",
-+            lyricTranslation: line?.translation ?? "",
-+            nextLyricLine: nextLine?.text ?? "",
-+            elapsed: pendingProgress,
-+            duration: max(pendingDuration, song.duration)
-+        )
-+        let signature = "\(song.identityKey)|\(state.isPlaying)|\(state.lyricsLoaded)|\(state.lyricLine)|\(state.lyricTranslation)|\(state.nextLyricLine)|\(song.name)|\(song.artists)"
-+        if signature == lastSignature { return }
-+        lastSignature = signature
-+        lastState = state
-+
-+        // 合并极短时间内的多次变化（例如快速切歌 + 歌词异步到达），避免触发 Live Activity 更新频率限制。
-+        pushWorkItem?.cancel()
-+        let work = DispatchWorkItem { [weak self] in
-+            self?.commit(state: state, song: song)
-+        }
-+        pushWorkItem = work
-+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
-+    }
-+
-+    private func commit(state: SonicoveNowPlayingAttributes.ContentState, song: Song) {
-+        if let activity, activity.activityState == .active {
-+            Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
-+        } else if state.isPlaying {
-+            // 只有正在播放时才弹出实时活动；暂停状态不主动新建卡片。
-+            activity = nil
-+            startActivity(song: song, state: state)
-+        }
-+    }
-+
-+    private func startActivity(song: Song, state: SonicoveNowPlayingAttributes.ContentState) {
-+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-+        // 清理上次进程遗留的旧活动，避免锁屏出现重复卡片。
-+        for old in Activity<SonicoveNowPlayingAttributes>.activities {
-+            Task { await old.end(nil, dismissalPolicy: .immediate) }
-+        }
-+        let attributes = SonicoveNowPlayingAttributes(
-+            songKey: song.identityKey,
-+            title: song.name,
-+            artist: song.artists
-+        )
-+        do {
-+            activity = try Activity.request(
-+                attributes: attributes,
-+                content: ActivityContent(state: state, staleDate: nil),
-+                pushType: nil
-+            )
-+        } catch {
-+            activity = nil
++        let text = Self.displayText(for: line)
++        if text != currentText {
++            currentText = text
 +        }
 +    }
 +
@@ -173,6 +81,25 @@ new file mode 100644
 +            }
 +        }
 +        return result
++    }
++
++    /// 与「音乐大合集」一致：空行和「作词 / 作曲 / 编曲 / 纯音乐」等非歌词行不往锁屏推。
++    private static func displayText(for line: LyricLine?) -> String {
++        guard let line else { return "" }
++        let text = line.text.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard !text.isEmpty else { return "" }
++        var probe = text
++        for prefix in ["(", "（", "[", "【", " "] {
++            while probe.hasPrefix(prefix) {
++                probe.removeFirst()
++            }
++        }
++        let lower = probe.lowercased()
++        let skipped = ["纯音乐", "instrumental", "作词", "作曲", "编曲", "制作人", "混音", "母带", "出品", "监制", "词：", "曲：", "词 :", "曲 :"]
++        for word in skipped where lower.hasPrefix(word) {
++            return ""
++        }
++        return text
 +    }
 +
 +    // MARK: - 歌词加载（与 PlayerView 相同的来源与缓存）
@@ -217,10 +144,8 @@ new file mode 100644
 +
 +    private func applyLyrics(_ parsed: [LyricLine], for identity: String) {
 +        guard songKey == identity else { return }
-+        lyricsLoaded = true
 +        lines = parsed.isEmpty ? [] : parsed.sorted { $0.time < $1.time }
-+        lastSignature = ""
-+        pushIfNeeded()
++        recomputeCurrentText()
 +    }
 +
 +    private static func fetchLyrics(for song: Song, cacheKey: String) async -> [LyricLine] {
@@ -266,38 +191,69 @@ new file mode 100644
 diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 --- a/Sonicove/PlayerManager.swift
 +++ b/Sonicove/PlayerManager.swift
-@@ -1366,6 +1366,13 @@
+@@ -1366,6 +1366,11 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
-+                // 锁屏 / 灵动岛歌词：按当前播放时间推进到对应的歌词句。
-+                LockScreenLyricsManager.shared.update(
-+                    song: self.currentSong,
-+                    progress: time.seconds,
-+                    isPlaying: self.isPlaying,
-+                    duration: self.duration > 0 ? self.duration : (self.currentSong?.duration ?? 0)
-+                )
++                // 锁屏歌词：把当前歌词句同步到系统正在播放（锁屏播放小组件）的标题。
++                LockScreenLyricsManager.shared.update(song: self.currentSong, progress: time.seconds)
++                if let song = self.currentSong, self.syncLockScreenLyricToNowPlaying(for: song) {
++                    self.publishNowPlayingInfo()
++                }
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -2471,6 +2478,12 @@
-         nowPlayingSongKey = song.identityKey
-         nowPlayingInfo = info
+@@ -2423,10 +2428,12 @@
+             return
+         }
+         guard let song = currentSong else { return }
++        LockScreenLyricsManager.shared.update(song: song, progress: progress)
+         let sameSong = nowPlayingSongKey == song.identityKey
++        let locked = LockScreenLyricsManager.shared.nowPlayingTitleAndArtist(for: song)
+         var info: [String: Any] = [
+-            MPMediaItemPropertyTitle: song.name,
+-            MPMediaItemPropertyArtist: song.artists,
++            MPMediaItemPropertyTitle: locked.title,
++            MPMediaItemPropertyArtist: locked.artist,
+             MPMediaItemPropertyAlbumTitle: song.album,
+             MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
+             MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
+@@ -2473,6 +2480,20 @@
          publishNowPlayingInfo()
-+        LockScreenLyricsManager.shared.update(
-+            song: song,
-+            progress: progress,
-+            isPlaying: isPlaying,
-+            duration: max(duration, song.duration)
-+        )
      }
  
++    /// 把当前歌词句同步到系统 Now Playing 的标题 / 歌手栏（锁屏播放小组件显示的就是这两个字段）。
++    /// 有歌词时标题 = 当前歌词句、歌手 = 「歌名 · 歌手」；没有歌词时保持歌名 / 歌手。
++    @discardableResult
++    private func syncLockScreenLyricToNowPlaying(for song: Song) -> Bool {
++        guard nowPlayingEnabled, nowPlayingSongKey == song.identityKey, !nowPlayingInfo.isEmpty else { return false }
++        let locked = LockScreenLyricsManager.shared.nowPlayingTitleAndArtist(for: song)
++        let oldTitle = nowPlayingInfo[MPMediaItemPropertyTitle] as? String
++        let oldArtist = nowPlayingInfo[MPMediaItemPropertyArtist] as? String
++        guard oldTitle != locked.title || oldArtist != locked.artist else { return false }
++        nowPlayingInfo[MPMediaItemPropertyTitle] = locked.title
++        nowPlayingInfo[MPMediaItemPropertyArtist] = locked.artist
++        return true
++    }
++
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
-@@ -2503,6 +2516,7 @@
+     /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
+     private func refreshNowPlayingOwnership() {
+@@ -2484,6 +2505,9 @@
+         nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
+         nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
+         nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
++        let locked = LockScreenLyricsManager.shared.nowPlayingTitleAndArtist(for: song)
++        nowPlayingInfo[MPMediaItemPropertyTitle] = locked.title
++        nowPlayingInfo[MPMediaItemPropertyArtist] = locked.artist
+         if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
+            let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
+             nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
+@@ -2503,6 +2527,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
-+        LockScreenLyricsManager.shared.stop()
++        LockScreenLyricsManager.shared.reset()
      }
  
      private func setupRemoteCommands() {
@@ -429,261 +385,3 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                  DisclosureGroup(isExpanded: $appearanceDetailsExpanded) {
                      VStack(alignment: .leading, spacing: 14) {
                  VStack(alignment: .leading, spacing: 10) {
-diff --git a/SonicoveLiveActivity/SonicoveLiveActivity.swift b/SonicoveLiveActivity/SonicoveLiveActivity.swift
---- a/SonicoveLiveActivity/SonicoveLiveActivity.swift
-+++ b/SonicoveLiveActivity/SonicoveLiveActivity.swift
-@@ -3,62 +3,49 @@
- import WidgetKit
- 
- @main
--struct SonicoveLiveActivity: Widget {
-+struct SonicoveLiveActivityWidget: Widget {
-     var body: some WidgetConfiguration {
-         ActivityConfiguration(for: SonicoveNowPlayingAttributes.self) { context in
--            HStack(spacing: 12) {
--                Image(systemName: context.state.isPlaying ? "music.note" : "pause.fill")
--                    .font(.system(size: 18, weight: .semibold))
--                    .foregroundStyle(.white)
--                    .frame(width: 32, height: 32)
--                    .background(.white.opacity(0.16), in: Circle())
--
--                VStack(alignment: .leading, spacing: 2) {
--                    Text(context.attributes.title)
--                        .font(.system(size: 15, weight: .semibold))
--                        .lineLimit(1)
--                    Text(context.attributes.artist)
--                        .font(.system(size: 12))
--                        .foregroundStyle(.white.opacity(0.72))
--                        .lineLimit(1)
--                }
--
--                Spacer(minLength: 8)
--                Image(systemName: context.state.isPlaying ? "waveform" : "pause")
--                    .foregroundStyle(.white.opacity(0.8))
--            }
--            .foregroundStyle(.white)
--            .padding(.horizontal, 16)
--            .padding(.vertical, 12)
--            .activityBackgroundTint(.black)
--            .activitySystemActionForegroundColor(.white)
-+            SonicoveLockScreenLyricsView(context: context)
-         } dynamicIsland: { context in
-             DynamicIsland {
-                 DynamicIslandExpandedRegion(.leading) {
-                     Image(systemName: context.state.isPlaying ? "music.note" : "pause.fill")
-                         .font(.system(size: 19, weight: .semibold))
-                         .foregroundStyle(.white)
-+                        .padding(.leading, 4)
-                 }
-                 DynamicIslandExpandedRegion(.center) {
-                     VStack(spacing: 2) {
-                         Text(context.attributes.title)
--                            .font(.system(size: 15, weight: .semibold))
-+                            .font(.system(size: 13, weight: .semibold))
-                             .lineLimit(1)
--                        Text(context.attributes.artist)
--                            .font(.system(size: 11))
--                            .foregroundStyle(.white.opacity(0.7))
-+                        Text(context.state.lyricLine.isEmpty ? context.attributes.artist : context.state.lyricLine)
-+                            .font(.system(size: 12))
-+                            .foregroundStyle(.white.opacity(0.75))
-                             .lineLimit(1)
-                     }
-                 }
-                 DynamicIslandExpandedRegion(.trailing) {
-                     Image(systemName: context.state.isPlaying ? "waveform" : "pause")
--                        .foregroundStyle(.white.opacity(0.8))
-+                        .foregroundStyle(.white.opacity(0.85))
-+                        .padding(.trailing, 4)
-+                }
-+                DynamicIslandExpandedRegion(.bottom) {
-+                    if !context.state.lyricLine.isEmpty {
-+                        Text(context.state.lyricLine)
-+                            .font(.system(size: 15, weight: .semibold))
-+                            .lineLimit(1)
-+                            .minimumScaleFactor(0.8)
-+                            .foregroundStyle(.white)
-+                            .padding(.horizontal, 6)
-+                    }
-                 }
-             } compactLeading: {
-                 Image(systemName: "music.note")
-                     .foregroundStyle(.white)
-             } compactTrailing: {
--                Image(systemName: context.state.isPlaying ? "waveform" : "pause")
-+                Image(systemName: context.state.isPlaying ? "waveform" : "pause.fill")
-                     .foregroundStyle(.white)
-             } minimal: {
-                 Image(systemName: "music.note")
-@@ -67,3 +54,78 @@
-         }
-     }
- }
-+
-+/// 锁屏实时活动：标题 / 歌手 + 当前歌词句 + 翻译 + 下一句 + 进度。
-+private struct SonicoveLockScreenLyricsView: View {
-+    let context: ActivityViewContext<SonicoveNowPlayingAttributes>
-+
-+    private var state: SonicoveNowPlayingAttributes.ContentState { context.state }
-+
-+    var body: some View {
-+        VStack(alignment: .leading, spacing: 10) {
-+            HStack(spacing: 10) {
-+                ZStack {
-+                    Circle()
-+                        .fill(.white.opacity(0.16))
-+                        .frame(width: 30, height: 30)
-+                    Image(systemName: state.isPlaying ? "music.note" : "pause.fill")
-+                        .font(.system(size: 13, weight: .semibold))
-+                        .foregroundStyle(.white)
-+                }
-+                VStack(alignment: .leading, spacing: 1) {
-+                    Text(context.attributes.title)
-+                        .font(.system(size: 14, weight: .semibold))
-+                        .foregroundStyle(.white)
-+                        .lineLimit(1)
-+                    Text(context.attributes.artist)
-+                        .font(.system(size: 11))
-+                        .foregroundStyle(.white.opacity(0.65))
-+                        .lineLimit(1)
-+                }
-+                Spacer(minLength: 6)
-+                Image(systemName: state.isPlaying ? "waveform" : "pause")
-+                    .font(.system(size: 14, weight: .semibold))
-+                    .foregroundStyle(.white.opacity(0.8))
-+            }
-+
-+            if state.lyricLine.isEmpty {
-+                Text(state.lyricsLoaded ? (state.isPlaying ? "♪ 纯音乐，请欣赏" : "已暂停") : "歌词加载中…")
-+                    .font(.system(size: 15, weight: .medium))
-+                    .foregroundStyle(.white.opacity(0.72))
-+                    .lineLimit(1)
-+                    .frame(maxWidth: .infinity, alignment: .leading)
-+            } else {
-+                Text(state.lyricLine)
-+                    .font(.system(size: 20, weight: .bold))
-+                    .foregroundStyle(.white)
-+                    .lineLimit(2)
-+                    .minimumScaleFactor(0.75)
-+                    .frame(maxWidth: .infinity, alignment: .leading)
-+                if !state.lyricTranslation.isEmpty {
-+                    Text(state.lyricTranslation)
-+                        .font(.system(size: 12))
-+                        .foregroundStyle(.white.opacity(0.72))
-+                        .lineLimit(1)
-+                        .frame(maxWidth: .infinity, alignment: .leading)
-+                }
-+                if !state.nextLyricLine.isEmpty {
-+                    Text(state.nextLyricLine)
-+                        .font(.system(size: 13))
-+                        .foregroundStyle(.white.opacity(0.45))
-+                        .lineLimit(1)
-+                        .frame(maxWidth: .infinity, alignment: .leading)
-+                }
-+            }
-+
-+            if state.duration > 0 {
-+                ProgressView(value: min(max(state.elapsed, 0), state.duration), total: state.duration)
-+                    .progressViewStyle(.linear)
-+                    .tint(.white.opacity(0.85))
-+            }
-+        }
-+        .padding(.horizontal, 18)
-+        .padding(.vertical, 14)
-+        .activityBackgroundTint(Color.black.opacity(0.86))
-+        .activitySystemActionForegroundColor(.white)
-+    }
-+}
-diff --git a/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift b/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift
---- a/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift
-+++ b/SonicoveLiveActivityShared/SonicoveNowPlayingAttributes.swift
-@@ -1,8 +1,20 @@
- import ActivityKit
-+import Foundation
- 
-+/// 锁屏 / 灵动岛歌词实时活动的数据模型（主 App 与 Live Activity 扩展共用）。
- struct SonicoveNowPlayingAttributes: ActivityAttributes {
-     struct ContentState: Codable, Hashable {
-         let isPlaying: Bool
-+        /// 歌词是否已经加载完成（未加载完时锁屏显示「歌词加载中…」）
-+        let lyricsLoaded: Bool
-+        /// 当前歌词句（纯音乐或无歌词时为空）
-+        let lyricLine: String
-+        /// 当前歌词句的翻译（多为空）
-+        let lyricTranslation: String
-+        /// 下一句歌词
-+        let nextLyricLine: String
-+        let elapsed: Double
-+        let duration: Double
-     }
- 
-     let songKey: String
-diff --git a/project.yml b/project.yml
---- a/project.yml
-+++ b/project.yml
-@@ -2,7 +2,7 @@
- 
- options:
-   deploymentTarget:
--    iOS: "15.0"
-+    iOS: "16.2"
- 
- settings:
-   base:
-@@ -14,6 +14,7 @@
-     platform: iOS
-     sources:
-       - Sonicove
-+      - SonicoveLiveActivityShared
-     resources:
-       - Sonicove/en.lproj
-       - Sonicove/zh-Hans.lproj
-@@ -22,6 +23,9 @@
-       - path: Sonicove/Qishui/Assets
-         type: folder
-         name: QishuiAssets
-+    dependencies:
-+      - target: SonicoveLiveActivity
-+        embed: true
-     settings:
-       base:
-         PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app
-@@ -39,6 +43,8 @@
-         CFBundleShortVersionString: $(MARKETING_VERSION)
-         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-         UIBackgroundModes: [audio]
-+        NSSupportsLiveActivities: true
-+        NSSupportsLiveActivitiesFrequentUpdates: true
-         UILaunchScreen:
-           UIImageName: LaunchBackground
-           UIColorName: LaunchBackgroundColor
-@@ -62,6 +68,29 @@
-                 UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).CarPlaySceneDelegate
-         NSAppTransportSecurity:
-           NSAllowsArbitraryLoads: true
-+  SonicoveLiveActivity:
-+    type: app-extension
-+    platform: iOS
-+    sources:
-+      - SonicoveLiveActivity
-+      - SonicoveLiveActivityShared
-+    settings:
-+      base:
-+        PRODUCT_BUNDLE_IDENTIFIER: com.sonicove.app.liveactivity
-+        MARKETING_VERSION: "1.7.49"
-+        CURRENT_PROJECT_VERSION: "55"
-+        SWIFT_VERSION: "5.0"
-+        TARGETED_DEVICE_FAMILY: "1,2"
-+        SKIP_INSTALL: YES
-+    info:
-+      path: SonicoveLiveActivity/Info.plist
-+      properties:
-+        CFBundleDisplayName: Sonicove 锁屏歌词
-+        CFBundlePackageType: XPC!
-+        CFBundleShortVersionString: $(MARKETING_VERSION)
-+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-+        NSExtension:
-+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
- schemes:
-   Sonicove:
-     build:
