@@ -1,3 +1,841 @@
+diff --git a/Sonicove/CarPlaySupport.swift b/Sonicove/CarPlaySupport.swift
+--- a/Sonicove/CarPlaySupport.swift
++++ b/Sonicove/CarPlaySupport.swift
+@@ -207,7 +207,7 @@
+                 self?.pushTrackList(title: "每日推荐", tracks: daily)
+                 completion()
+             }
+-            sections.append(CPListSection(items: [dailyItem], header: "Sonicove", sectionIndexTitle: nil))
++            sections.append(CPListSection(items: [dailyItem], header: "Music", sectionIndexTitle: nil))
+         }
+ 
+         if !playlists.isEmpty {
+@@ -304,7 +304,7 @@
+ 
+         if sections.isEmpty {
+             sections.append(CPListSection(items: [
+-                CPListItem(text: "暂无本地播放记录", detailText: "在 Sonicove 播放歌曲后会显示在这里")
++                CPListItem(text: "暂无本地播放记录", detailText: "在 Music 播放歌曲后会显示在这里")
+             ]))
+         }
+         libraryTemplate.updateSections(sections)
+@@ -312,7 +312,7 @@
+ 
+     private func makePlaylistItem(_ playlist: Playlist) -> CPListItem {
+         let detail = playlist.playCount > 0
+-            ? "\(playlist.creatorName.isEmpty ? "Sonicove" : playlist.creatorName) · \(playlist.playCount) 次播放"
++            ? "\(playlist.creatorName.isEmpty ? "Music" : playlist.creatorName) · \(playlist.playCount) 次播放"
+             : (playlist.creatorName.isEmpty ? "歌单" : playlist.creatorName)
+         let item = CPListItem(text: playlist.name, detailText: detail)
+         item.accessoryType = .disclosureIndicator
+diff --git a/Sonicove/Changelog.swift b/Sonicove/Changelog.swift
+deleted file mode 100644
+--- a/Sonicove/Changelog.swift
++++ /dev/null
+@@ -1,803 +0,0 @@
+-import SwiftUI
+-
+-// MARK: - 版本更新日志（设置页与首次更新弹窗使用）
+-
+-struct VersionLog: Identifiable {
+-    let id: String
+-    let version: String
+-    let title: String
+-    let notices: [String]
+-    let features: [String]
+-    let fixes: [String]
+-    let imageURL: URL?
+-    let textColorHex: String?
+-
+-    init(id: String, version: String, title: String, notices: [String] = [], features: [String], fixes: [String], imageURL: URL? = nil, textColorHex: String? = nil) {
+-        self.id = id
+-        self.version = version
+-        self.title = title
+-        self.notices = notices
+-        self.features = features
+-        self.fixes = fixes
+-        self.imageURL = imageURL
+-        self.textColorHex = textColorHex
+-    }
+-}
+-
+-enum ChangelogStore {
+-    static let lastSeenKey = "sonicove.lastSeenVersion"
+-
+-    static var currentVersion: String {
+-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+-    }
+-
+-    static var lastSeenVersion: String {
+-        UserDefaults.standard.string(forKey: lastSeenKey) ?? ""
+-    }
+-
+-    static func markSeen() {
+-        UserDefaults.standard.set(currentVersion, forKey: lastSeenKey)
+-        UserDefaults.standard.synchronize()
+-    }
+-
+-    static var shouldShowWhatsNew: Bool {
+-        lastSeenVersion != currentVersion
+-    }
+-
+-    static var latest: VersionLog? { logs.first }
+-
+-    /// 更新日志从 GitHub Releases 读取；网络不可用时继续显示内置历史记录。
+-    static func fetchRemoteLatest() async -> VersionLog? {
+-        guard let remote = try? await UpdateChecker.fetchLatest() else { return nil }
+-        return versionLog(from: remote)
+-    }
+-
+-    static func fetchRemoteHistory() async -> [VersionLog] {
+-        guard let remoteLogs = try? await UpdateChecker.fetchHistory() else { return [] }
+-        return remoteLogs.map { versionLog(from: $0) }
+-    }
+-
+-    private static func versionLog(from remote: UpdateChecker.ReleaseInfo) -> VersionLog {
+-        let notes = remote.body
+-            .split(whereSeparator: { $0 == "\n" || $0 == "\r" })
+-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+-            .filter { !$0.isEmpty }
+-        return VersionLog(
+-            id: "server-\(remote.version)",
+-            version: remote.version,
+-            title: remote.name,
+-            features: notes,
+-            fixes: [],
+-            imageURL: remote.notesImageURL,
+-            textColorHex: remote.notesTextColorHex
+-        )
+-    }
+-
+-    static let logs: [VersionLog] = [
+-        VersionLog(
+-            id: "1.7.49",
+-            version: "1.7.49",
+-            title: "音源导入：剪贴板 JSON 直连",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "自定义音源页支持直接导入剪贴板里的 JSON 音源配置"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.48",
+-            version: "1.7.48",
+-            title: "歌手主页改版与刷新轮换",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌手主页按参考图改版：大圆头像 + 名字 + 首数/专辑数、红色「播放热门」、心形收藏歌手、返回下方保留搜索框",
+-                "热门单曲改为「N 首歌曲 + 批量下载」列表（封面 / 歌名 / VIP / 歌手 / 时长）",
+-                "酷我 / 咪咕排行榜扩充到最多 10 个入口"
+-            ],
+-            fixes: [
+-                "修复推荐页刷新后推荐歌曲没有变化",
+-                "修复发现页 QQ / 酷狗 / 酷我 / 咪咕 刷新无效：改为按轮次轮换搜索关键词"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.47",
+-            version: "1.7.47",
+-            title: "同步入口、交流群与稳定性修复",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单页右上角新增「同步平台歌单」按钮（导入左侧）",
+-                "「我的」最近播放上方新增「交流群」，可打开 Telegram 群 t.me/Sonicove8 或复制链接",
+-                "强制 120Hz 现在可以真正关闭，并会记住你的选择",
+-                "更新检查的发布页链接也走 GitHub 加速"
+-            ],
+-            fixes: [
+-                "修复批量下载点了没反应（任务状态残留导致按钮失效）",
+-                "修复新系统（iOS 26/27）上音频会话配置失败导致无法播放：增加多级兜底"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.46",
+-            version: "1.7.46",
+-            title: "刷新入口兜底",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "发现页标题右侧新增刷新圆钮，列表顶部也有「下拉刷新 · 点这里也可以」入口",
+-                "推荐页刷新圆钮改为始终显示",
+-                "刷新完成会提示「已刷新」"
+-            ],
+-            fixes: [
+-                "下拉手势在某些页面上不触发时，仍可用按钮刷新"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.45",
+-            version: "1.7.45",
+-            title: "自绘下拉刷新",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "推荐页 / 发现页改用自绘下拉刷新：下拉时出现圆形指示器，拉过阈值松手即刷新"
+-            ],
+-            fixes: [
+-                "修复系统下拉刷新在自定义容器里不触发、下拉没有反应"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.44",
+-            version: "1.7.44",
+-            title: "刷新真实拉新与导入歌单信息",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "导入歌单会带上平台（网易云音乐）、歌单封面、歌单名与创建者，列表与详情页都能看到",
+-                "下拉刷新每次取下一批歌单，不再反复显示同样的内容"
+-            ],
+-            fixes: [
+-                "修复推荐 / 发现刷新后不换内容",
+-                "修复发现页刷新后 30 首热门歌曲消失",
+-                "修复刷新状态卡住导致后续下拉无反应"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.43",
+-            version: "1.7.43",
+-            title: "导入识别增强",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "导入歌单支持网易云短链（163cn.tv）与分享文案里夹带的链接"
+-            ],
+-            fixes: [
+-                "修复粘贴歌单后提示「无法识别歌单格式」"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.42",
+-            version: "1.7.42",
+-            title: "刷新稳定性与导入修复",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "导入歌单新增一键「粘贴」按钮，直接读取剪贴板内容"
+-            ],
+-            fixes: [
+-                "修复推荐 / 发现下拉刷新后显示「已取消」、需要重试的问题",
+-                "修复下拉刷新时内容清空、骨架屏闪动导致的卡顿",
+-                "修复导入歌单点了开始导入没有反应"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.41",
+-            version: "1.7.41",
+-            title: "导入歌单输入框修复",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [],
+-            fixes: [
+-                "修复导入歌单「粘贴歌单」输入框：占位提示错位、输入区域背景露白、光标与文字位置不一致"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.40",
+-            version: "1.7.40",
+-            title: "下拉刷新与发现页稳定性",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "推荐页支持从顶部下拉刷新",
+-                "发现页下拉刷新改为清空后重新拉取新内容"
+-            ],
+-            fixes: [
+-                "修复发现页网易云反复刷新、内容跳动：去掉自动分页加载，返回页面不再重复请求",
+-                "修复分类加载触发二次请求"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.39",
+-            version: "1.7.39",
+-            title: "导入歌单页重做与发现页下拉刷新",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "导入歌单页按参考图重做：粘贴歌单大输入框、选择 JSON/文本文件、开始导入、说明卡片",
+-                "发现页支持从上到下滑动刷新（歌单与热门歌曲一起重拉，刷新时保留旧内容）",
+-                "「我的」底部补上「支持项目」卡片",
+-                "去掉名片右侧频谱的说明文字"
+-            ],
+-            fixes: [
+-                "修复 QQ / 酷狗登录弹窗高度不一致、位置不对的问题"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.38",
+-            version: "1.7.38",
+-            title: "设置新增储存与性能、支持项目与耳机暂停",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "设置新增「储存与下载」：缓存占用统计、一键清除缓存、下载音质、下载时保存歌词",
+-                "设置新增「显示与性能」（均衡器上方）：强制 120Hz 开关真正生效",
+-                "设置新增「拔出耳机自动暂停」：断开耳机 / 蓝牙 / 车载时自动暂停",
+-                "「我的」底部新增「支持项目」，可打开赞助页面跳转爱发电",
+-                "发现页分类去重，「全部」只出现一次；歌单卡片直接全部显示",
+-                "本地歌单移除「一键同步歌单」与「排序」"
+-            ],
+-            fixes: [
+-                "修复我的页名片左侧频谱点击会打开视频预览，改为点击直接上传/更换卡片（长按可删除）",
+-                "修复网易云首页反复出现加载态：每日推荐失败时回落到热门歌曲并始终使用缓存"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.37",
+-            version: "1.7.37",
+-            title: "酷我咪咕榜单与发现页改版",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "发现页改版：平台圆钮 + 精选 + 分类胶囊 + 横向「官方推荐歌单」卡片 + 底部「XX 热门歌曲」列表与批量下载",
+-                "发现页平台切换改为玻璃浮层（图标 + 名称 + 勾选），不再是系统弹窗",
+-                "酷我 / 咪咕主页新增排行榜（热歌榜 / 飙升榜 / 新歌榜 / 华语榜）"
+-            ],
+-            fixes: [
+-                "修复酷我 / 咪咕「每日推荐」刷新提示没有返回新内容",
+-                "修复酷我 / 咪咕没有官方排行榜"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.36",
+-            version: "1.7.36",
+-            title: "歌单封面按封面主色渐隐（Apple Music 效果）",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单 / 榜单详情：顶部大封面按宽度铺满，下沿长渐变融进封面主色底，整页像 Apple Music 一样沉浸",
+-                "返回、搜索圆钮用半透明胶囊压在封面上"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.35",
+-            version: "1.7.35",
+-            title: "歌单封面铺满顶部（Apple Music 风格）",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单 / 榜单详情封面改为按宽度铺满顶部（近方形大图），下沿渐隐到模糊底，与 Apple Music 一致"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.34",
+-            version: "1.7.34",
+-            title: "歌单页对齐最新参考图",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单 / 榜单详情：顶部清晰封面 + 封面模糊铺满整页做底，白色标题压在渐隐上",
+-                "三个圆钮改为参考图样式：左书签收藏、中白色胶囊「播放」、右随机播放",
+-                "右上角搜索圆钮，点开才出现歌单内搜索框",
+-                "「批量下载」改为红色胶囊，位于首数右侧"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.33",
+-            version: "1.7.33",
+-            title: "歌单页封面模糊底与三圆钮",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单 / 榜单详情改为封面模糊铺满整页，壁纸不再从内容区透出来",
+-                "三个圆钮对齐参考图：左→顺序播放、中白色胶囊播放、右↓下载",
+-                "简介「更多 / 收起」移到右下角"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.32",
+-            version: "1.7.32",
+-            title: "真正的沉浸式歌单页",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单 / 榜单详情彻底隐藏系统导航栏，封面从屏幕最顶端铺满，标题压在封面渐隐上",
+-                "返回圆钮浮在封面左上角，不占一行高度",
+-                "平台歌单、本地歌单、网易云 / QQ / 酷狗榜单全部共用同一套沉浸式页面"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.31",
+-            version: "1.7.31",
+-            title: "榜单页统一沉浸式、发现页顶格、队列拖动修复",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "网易云 / QQ / 酷狗 排行榜详情统一改成沉浸式大封面页（大封面 + 居中标题 + 随机/播放/收藏三圆钮 + 搜索与收藏 + 批量下载）",
+-                "发现页顶栏升到顶部，标题与平台圆钮紧贴状态栏"
+-            ],
+-            fixes: [
+-                "修复播放队列拖动失效：三横杠拖动改为高优先级手势，不再被列表滚动吃掉"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.30",
+-            version: "1.7.30",
+-            title: "修复酷我与咪咕歌单",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "酷我音乐、咪咕音乐的歌单页补上常用分类（华语 / 流行 / 摇滚 / 民谣 / 电子 / 古典 / 英文）"
+-            ],
+-            fixes: [
+-                "修复酷我歌单广场一直显示「暂时没有内容」：歌单 ID 是字符串，原先被过滤掉了",
+-                "修复咪咕歌单广场为空：接口返回里包着总数与纠正词，原先被当成歌单解析",
+-                "修复酷我歌单曲目时长、ID 解析不兼容新版字段",
+-                "修复咪咕歌单曲目歌手丢失"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.29",
+-            version: "1.7.29",
+-            title: "歌单详情对齐沉浸式风格、发现页清理",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单详情对齐参考视频：沉浸式大封面、浅色居中标题、随机 / 播放 / 加号三个圆钮、搜索 + 收藏星标工具条",
+-                "收藏改为「加号」圆钮或列表右上星标，选中后打勾",
+-                "发现页：去掉顶部系统搜索与多余返回键，只保留平台圆钮 + 精选大标题 + 分类胶囊 + 官方推荐歌单",
+-                "本地歌单详情同步改为同一套三圆钮 + 搜索图标布局"
+-            ],
+-            fixes: [
+-                "修复发现页出现两个返回按钮",
+-                "修复发现页顶部多余的搜索栏"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.28",
+-            version: "1.7.28",
+-            title: "统一歌单详情、发现页改版与我的收藏",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "所有能打开的歌单（推荐 / 发现 / 歌单 / 榜单）统一成同一套详情页：大封面 + 歌名 + 上传者 + 首数 + 收藏/播放/随机三个小按钮 + 简介 + 批量下载",
+-                "歌单详情的三个小按钮居中放置，播放改为白色宽胶囊",
+-                "发现页改版：左上角平台圆钮 + 大标题「精选」+ 分类胶囊 + 「官方推荐歌单」横向大卡（封面带播放量角标）+ 歌单名 + 作者",
+-                "「我的」页新增「收藏的歌单与专辑」入口，放在最近播放与下载管理之间，三者同一张卡片无间距",
+-                "新增「我的收藏」页面：专辑 / 歌手 / 收藏三段切换，空态为心形图标 + 还没有收藏内容",
+-                "播放队列拖动降低灵敏度，需要拖过半行多才换位"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.27",
+-            version: "1.7.27",
+-            title: "队列手柄拖动、歌单详情改版与单键深浅色",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "播放队列改为按住右侧三横杠拖动换位，滑动曲目仍可正常滚动",
+-                "歌单打开页改版：大封面标题区 + 白色「全部播放」胶囊 + 随机按钮 + 简介 + 搜索 + 红色「批量下载」",
+-                "「我的」页深浅色改为一个圆钮：太阳切换浅色、月亮切换深色，点一下来回切换"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.26",
+-            version: "1.7.26",
+-            title: "队列直接拖动、我的页合并卡片与歌单详情",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "播放队列按住整行即可直接拖动排序，去掉「排序 / 完成」按钮",
+-                "队列页与播放器内的继续播放列表统一，修复队列页无法下拉的问题",
+-                "「我的」页把最近播放与下载管理合并进同一张卡片，中间只有分割线",
+-                "入口图标改为彩色圆形图标（红心 / 橙色时钟 / 蓝色下载）",
+-                "本地歌单详情页改版：封面 + 歌名 + 首数，白色「全部播放」胶囊 + 随机按钮 + 红色「批量下载」"
+-            ],
+-            fixes: [
+-                "修复播放队列页面无法下拉"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.25",
+-            version: "1.7.25",
+-            title: "本地歌单页纯净版",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "歌单页只留本地歌单：移除平台歌单（我的歌单 / 我的 QQ 歌单 / 我的酷狗歌单）与收藏歌单",
+-                "歌单页左上角的平台切换圆钮去掉，改为居中标题「本地歌单」+ 右上角导入 / 新建两颗圆钮",
+-                "「最近播放」从歌单页折叠进「我的」页，位置在下载管理上方"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.24",
+-            version: "1.7.24",
+-            title: "板块顺序与深浅色快捷钮",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "主页板块顺序调整：「官方排行榜」放到最上面，其后才是「推荐歌曲」",
+-                "「我的」页右上角改为两颗圆钮：太阳 = 浅色，月亮 = 深色，当前生效的那个高亮"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.23",
+-            version: "1.7.23",
+-            title: "主页改版、下载设置与本地歌单",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。"
+-            ],
+-            features: [
+-                "主页改版：大标题「推荐」+「官方排行榜」横滑封面卡 +「推荐歌曲」列表（序号 / 封面 / 歌手 / 时长），各平台主页统一",
+-                "推荐歌曲标题右侧新增「批量下载」，一键打开下载设置并默认全选",
+-                "下载面板改版为整页「下载设置」：音质整块卡片右侧打勾，底部固定「下载所选歌曲（n）」按钮",
+-                "歌单页改版：本地歌单置顶，新增「我喜欢的音乐」卡片、空态说明与「导入歌单」入口，右上角新增导入 / 新建圆钮",
+-                "底栏名称调整：主页改为「推荐」，精选改为「发现」"
+-            ],
+-            fixes: []
+-        ),
+-        VersionLog(
+-            id: "1.7.19",
+-            version: "1.7.19",
+-            title: "下载管理、队列排序与账号面板",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有，请支持正版。",
+-                "建议卸载后重新安装，避免覆盖安装带来的旧数据问题。"
+-            ],
+-            features: [
+-                "新增下载功能：歌单、榜单、每日推荐、专辑、歌手、本地歌单右侧都有下载入口",
+-                "下载面板可选音质（标准 / 较高 / 极高 / 无损 / Hi-Res / Master），可全选或点选歌曲后批量下载",
+-                "「我的」页新增「下载管理」：分「正在下载」「已下载」两页，逐曲显示下载状态",
+-                "下载管理支持添加本地文件、自定义下载位置、长按多选删除、左滑分享或删除、暂停 / 继续下载",
+-                "「账号音源与同步」固定显示：网易云 / QQ音乐 / 酷狗三行直接点按登录或退出",
+-                "设置里的「平台显示」并入账号面板，点按展开勾选",
+-                "主页左上角改为平台圆钮（与头像同尺寸），点击展开平台浮层",
+-                "播放队列支持拖动排序：点「排序」后直接拖动整行即可调整播放顺序",
+-                "歌单页移植为平台胶囊 + 大标题布局，支持下拉刷新并跟随主页平台",
+-                "我的头像卡片支持上传图片 / 视频作为卡片背景"
+-            ],
+-            fixes: [
+-                "修复播放队列拖动时两首歌重叠、行变黑的问题",
+-                "修复底栏隐藏不生效、点击设置闪退与设置页无法返回",
+-                "修复启动首帧闪烁与已缓存页面重新打开时的白屏",
+-                "修复歌单导入失败：网易云改用公开接口兜底，短链给出明确提示",
+-                "修复主页切换到酷我 / 咪咕后没有内容、平台圆钮不显示",
+-                "设置界面改为半屏拉起，可上拖展开"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.7.13",
+-            version: "1.7.13",
+-            title: "平台切换、账号入口与播放队列排序",
+-            notices: [
+-                "本软件不提供音源，音乐版权归各平台所有。",
+-                "建议卸载后重新安装，避免覆盖安装带来的旧数据问题。"
+-            ],
+-            features: [
+-                "新增歌单链接导入本地歌单：支持网易云歌单链接、歌单 JSON 和「歌名 - 歌手」文本",
+-                "新增听歌时长云端同步，卸载重装后可恢复历史统计",
+-                "设置新增「运行环境信息」，可查看设备、系统版本、设备标识与界面尺寸",
+-                "新增液态容器颜色调节，可统一为所有玻璃容器着色",
+-                "新增隐藏右上角深浅切换按钮、隐藏自愿赞助入口两个开关",
+-                "新增酷我音乐、咪咕音乐两个平台，并从官网补全品牌图标",
+-                "专辑详情可跳转歌手主页，并新增「该歌手的其他专辑」",
+-                "歌手主页新增专辑区块",
+-                "「我的」头像卡片支持上传图片 / 视频作为卡片背景",
+-                "主页左上角新增平台圆钮，点击展开平台浮层菜单",
+-                "「我的」页新增账号登录入口",
+-                "播放队列支持拖动排序，可自由调整歌曲播放顺序"
+-            ],
+-            fixes: [
+-                "修复底栏隐藏不生效",
+-                "修复点击设置闪退、设置页无法返回",
+-                "修复启动首帧闪烁与已缓存页面重新打开时的白屏",
+-                "修复歌单导入失败：网易云改用公开接口兜底，短链给出明确提示",
+-                "修复主页切换到酷我 / 咪咕后没有内容",
+-                "修复平台胶囊不显示的问题",
+-                "设置界面改为半屏拉起，可上拖展开"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.6.7",
+-            version: "1.6.7",
+-            title: "主页、播放器与缓存体验优化",
+-            notices: [
+-                "建议更新时卸载后重新安装，不要覆盖安装，否则可能出现部分问题。",
+-                "不是最新版请不要反馈问题，旧版本不再维护。",
+-                "本软件不提供下载服务，请支持官方网易云音乐、QQ 音乐和酷狗音乐平台。"
+-            ],
+-            features: [
+-                "新增“新碟上架”和“歌手”板块",
+-                "新增歌单搜索，并将歌单广场独立为单独页面",
+-                "“我的”入口移至右上角，支持自定义昵称和头像",
+-                "新增灵动岛与控制中心显示开关",
+-                "新增多项缓存机制，提升加载速度和使用体验",
+-                "优化底部栏动画，适配 Apple Music 风格的自动收缩效果",
+-                "Apple Music 风格主页新增磨砂背景",
+-                "账号入口移至设置页面",
+-                "修改默认强调色",
+-                "优化音源播放与切歌速度",
+-                "更新底部栏图标样式",
+-                "移除歌单液态容器"
+-            ],
+-            fixes: [
+-                "修复低版本系统无法调节进度条的问题",
+-                "修复歌词与音乐进度不同步的问题",
+-                "修复自定义排序后重新打开应用失效的问题"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.6.6",
+-            version: "1.6.6",
+-            title: "歌单广场与播放体验优化",
+-            features: [
+-                "新增网易云和 QQ 音乐歌单广场搜索功能",
+-                "优化歌曲封面缓存",
+-                "优化歌词滑动后不返回当前播放位置的问题",
+-                "优化整体流畅性，低系统表现以实际测试为准",
+-                "优化网易云私人漫游问题，遇到问题可使用心动模式",
+-                "简化搜索界面，移除均衡器注释",
+-                "更换酷狗音乐歌单广场接口",
+-                "整体以优化和问题修复为主"
+-            ],
+-            fixes: [
+-                "修复 QQ 音乐本身有会员但无法播放的问题",
+-                "修复 iOS 26 以下系统无法返回的问题"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.6.5.1",
+-            version: "1.6.5.1",
+-            title: "音源与歌单体验修复",
+-            features: [
+-                "修复歌单页播放器无法返回的问题",
+-                "删除内置音源功能和填写密钥（可从密钥后台复制链接导入）",
+-                "持续优化 QQ 音源问题",
+-                "增加歌单、主页和排行榜缓存，减少重复加载"
+-            ],
+-            fixes: [
+-                "软件不提供任何下载服务，不会导入音源的可在群里反馈"
+-            ]
+-        ),
+-        VersionLog(
+-            id: "1.6.5",
+-            version: "1.6.5",
+-            title: "音源播放修复",
+-            features: [
+-                "新增网易云免费音源"
+-            ],
+-            fixes: [
+-                "修复 QQ 音乐音源不能播放的问题",
+-                "修复自定义导入音源不能播放的问题"
+-            ]
+-        ),
+-    ]
+-}
+-
+-// MARK: - 更新说明弹窗
+-
+-struct WhatsNewSheet: View {
+-    @Environment(\.dismiss) private var dismiss
+-    @State private var remoteLog: VersionLog?
+-
+-    var body: some View {
+-        SonicoveNavigationStack {
+-            ZStack {
+-                GlassBackdrop(customColor: ThemeStore.shared.backgroundSyncAll ? ThemeStore.shared.customBackground : nil)
+-                ScrollView {
+-                    if let log = remoteLog ?? ChangelogStore.latest {
+-                        VersionLogCard(log: log)
+-                            .padding(16)
+-                    }
+-                }
+-                .sonicoveScrollIndicatorsHidden()
+-            }
+-            .navigationTitle("更新说明")
+-            .navigationBarTitleDisplayMode(.inline)
+-            .toolbar {
+-                ToolbarItem(placement: .confirmationAction) {
+-                    Button("开始使用") {
+-                        ChangelogStore.markSeen()
+-                        dismiss()
+-                    }
+-                    .font(SonicoveFont.appFont(14, .semibold))
+-                    .foregroundStyle(Color.sonicoveAmber)
+-                }
+-            }
+-        }
+-        .modifier(SonicoveSheetModifier(detents: [.medium, .large]))
+-        .task {
+-            remoteLog = await ChangelogStore.fetchRemoteLatest()
+-        }
+-        .onDisappear {
+-            ChangelogStore.markSeen()
+-        }
+-    }
+-}
+-
+-struct ChangelogListView: View {
+-    @Environment(\.dismiss) private var dismiss
+-    @State private var remoteLogs: [VersionLog] = []
+-
+-    var body: some View {
+-        let remoteVersions = Set(remoteLogs.map(\.version))
+-        SonicoveNavigationStack {
+-            ZStack {
+-                GlassBackdrop(customColor: ThemeStore.shared.backgroundSyncAll ? ThemeStore.shared.customBackground : nil)
+-                ScrollView {
+-                    VStack(alignment: .leading, spacing: 14) {
+-                        ForEach(remoteLogs) { log in
+-                            VersionLogCard(log: log)
+-                        }
+-                        ForEach(ChangelogStore.logs.filter { log in
+-                            !remoteVersions.contains(log.version)
+-                        }) { log in
+-                            VersionLogCard(log: log)
+-                        }
+-                    }
+-                    .padding(16)
+-                }
+-                .sonicoveScrollIndicatorsHidden()
+-            }
+-            .navigationTitle("更新日志")
+-            .navigationBarTitleDisplayMode(.inline)
+-            .toolbar {
+-                ToolbarItem(placement: .confirmationAction) {
+-                    Button("完成") { dismiss() }
+-                }
+-            }
+-        }
+-        .modifier(SonicoveSheetModifier(detents: [.medium, .large]))
+-        .task {
+-            remoteLogs = await ChangelogStore.fetchRemoteHistory()
+-        }
+-    }
+-}
+-
+-private struct VersionLogCard: View {
+-    let log: VersionLog
+-
+-    var body: some View {
+-        VStack(alignment: .leading, spacing: 12) {
+-            VStack(alignment: .leading, spacing: 6) {
+-                Text("v\(log.version)")
+-                    .font(SonicoveFont.appFont(16, .bold))
+-                    .foregroundStyle(Color.sonicoveAmber)
+-                Text(log.title)
+-                    .font(SonicoveFont.appFont(14, .semibold))
+-                    .foregroundStyle(textColor)
+-            }
+-            if let imageURL = log.imageURL {
+-                AsyncImage(url: imageURL) { phase in
+-                    if let image = phase.image {
+-                        image.resizable().scaledToFit()
+-                    } else if phase.error != nil {
+-                        EmptyView()
+-                    } else {
+-                        ProgressView().frame(maxWidth: .infinity, minHeight: 80)
+-                    }
+-                }
+-                .frame(maxWidth: .infinity)
+-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+-            }
+-            if !log.notices.isEmpty {
+-                VStack(alignment: .leading, spacing: 8) {
+-                    ForEach(log.notices, id: \.self) { notice in
+-                        HStack(alignment: .top, spacing: 8) {
+-                            Image(systemName: "exclamationmark.triangle.fill")
+-                                .font(.system(size: 13, weight: .semibold))
+-                                .foregroundStyle(.white)
+-                                .padding(.top, 1)
+-                            Text(notice)
+-                                .font(SonicoveFont.appFont(13, .semibold))
+-                                .foregroundStyle(.white)
+-                                .fixedSize(horizontal: false, vertical: true)
+-                        }
+-                    }
+-                }
+-                .padding(12)
+-                .frame(maxWidth: .infinity, alignment: .leading)
+-                .background(
+-                    LinearGradient(
+-                        colors: [Color.orange, Color.red.opacity(0.88)],
+-                        startPoint: .topLeading,
+-                        endPoint: .bottomTrailing
+-                    ),
+-                    in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+-                )
+-            }
+-            if !log.features.isEmpty {
+-                logSection(title: "新增功能", icon: "plus.circle.fill", items: log.features)
+-            }
+-            if !log.fixes.isEmpty {
+-                Divider().overlay(Color.sonicoveComment.opacity(0.15))
+-                logSection(title: "问题修复", icon: "checkmark.circle.fill", items: log.fixes)
+-            }
+-        }
+-        .padding(16)
+-        .frame(maxWidth: .infinity, alignment: .leading)
+-        .background {
+-            SonicoveGlass(shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
+-        }
+-        .sonicoveCardShadow(radius: 9, y: 3)
+-    }
+-
+-    private func logSection(title: String, icon: String, items: [String]) -> some View {
+-        VStack(alignment: .leading, spacing: 8) {
+-            Text(LocalizedStringKey(title))
+-                .font(SonicoveFont.appFont(14, .bold))
+-                .foregroundStyle(Color.sonicoveAmber)
+-            ForEach(items, id: \.self) { item in
+-                HStack(alignment: .top, spacing: 8) {
+-                    Image(systemName: icon)
+-                        .font(.system(size: 12))
+-                        .foregroundStyle(Color.sonicoveAmber)
+-                        .padding(.top, 2)
+-                    Text(LocalizedStringKey(item))
+-                        .font(SonicoveFont.appFont(13))
+-                        .foregroundStyle(textColor)
+-                        .fixedSize(horizontal: false, vertical: true)
+-                }
+-            }
+-        }
+-    }
+-
+-    private var textColor: Color {
+-        if let raw = log.textColorHex, let color = Color(hex: raw) { return color }
+-        return Color.sonicoveLabel
+-    }
+-}
 diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
 --- a/Sonicove/CodaLyricsColumn.swift
 +++ b/Sonicove/CodaLyricsColumn.swift
@@ -10,6 +848,39 @@ diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
      }
  
      private func row(line: LyricLine, isActive: Bool, fontSize: CGFloat, time: Double) -> some View {
+diff --git a/Sonicove/CodaNowPlayingView.swift b/Sonicove/CodaNowPlayingView.swift
+--- a/Sonicove/CodaNowPlayingView.swift
++++ b/Sonicove/CodaNowPlayingView.swift
+@@ -143,7 +143,7 @@
+                 Text(player.isBuffering ? "加载中…" : (player.isPlaying ? "正在播放" : "已暂停"))
+                     .font(.system(size: 12, weight: .semibold))
+                     .foregroundStyle(.white.opacity(0.72))
+-                Text(song?.album ?? "Sonicove")
++                Text(song?.album ?? "Music")
+                     .font(.system(size: 10))
+                     .foregroundStyle(.white.opacity(0.5))
+                     .lineLimit(1)
+@@ -382,7 +382,7 @@
+                     .font(.system(size: 19, weight: .semibold))
+                     .foregroundStyle(.white)
+                     .lineLimit(1)
+-                Text(song?.artists ?? "Sonicove")
++                Text(song?.artists ?? "Music")
+                     .font(.system(size: 16))
+                     .foregroundStyle(.white.opacity(0.6))
+                     .lineLimit(1)
+diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
+--- a/Sonicove/DownloadManager.swift
++++ b/Sonicove/DownloadManager.swift
+@@ -875,7 +875,7 @@
+             Button(sonicoveLocalized("取消", "Cancel"), role: .cancel) {}
+         } message: {
+             Text(sonicoveLocalized(
+-                "新下载的歌曲会保存到「文件」App 中 Sonicove/\(folderDraft.isEmpty ? "Downloads" : folderDraft) 目录。",
++                "新下载的歌曲会保存到「文件」App 中 Music/\(folderDraft.isEmpty ? "Downloads" : folderDraft) 目录。",
+                 "New downloads are saved under the app folder in Files."
+             ))
+         }
 diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
 --- a/Sonicove/KugouMusicAPI.swift
 +++ b/Sonicove/KugouMusicAPI.swift
@@ -125,6 +996,50 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let order: [String]
          switch requested {
          case .hires, .master:
+diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner.swift
+--- a/Sonicove/LXScriptSourceRunner.swift
++++ b/Sonicove/LXScriptSourceRunner.swift
+@@ -762,6 +762,9 @@
+     static let shared = LXScriptSourceRunner()
+ 
+     private let runtimeQueue = DispatchQueue(label: "Sonicove.LXScriptSourceRunner")
++    private let runtimeCacheLock = NSLock()
++    private let sourceQueueLock = NSLock()
++    private var sourceQueues: [String: DispatchQueue] = [:]
+     private var cache: [String: SonicoveLXScriptRuntime] = [:]
+ 
+     struct SourceCheckResult: Sendable {
+@@ -852,7 +855,7 @@
+         excludedHosts: Set<String>
+     ) async -> UnblockService.Resolved? {
+         await withCheckedContinuation { continuation in
+-            runtimeQueue.async {
++            executionQueue(for: source).async {
+                 continuation.resume(returning: self.resolveSync(
+                     source: source,
+                     script: script,
+@@ -913,8 +916,21 @@
+         )
+     }
+ 
++    /// 每个音源一条独立串行队列：不同脚本可以并发解析。
++    /// 之前所有脚本共用同一条串行 runtimeQueue，7 个脚本要一个接一个跑，一次解析动辄几十秒。
++    private func executionQueue(for source: ThirdPartySource) -> DispatchQueue {
++        sourceQueueLock.lock()
++        defer { sourceQueueLock.unlock() }
++        if let existing = sourceQueues[source.id] { return existing }
++        let queue = DispatchQueue(label: "Sonicove.LXScriptSource.\(source.id)", qos: .userInitiated)
++        sourceQueues[source.id] = queue
++        return queue
++    }
++
+     private func runtime(for source: ThirdPartySource, script: String) -> SonicoveLXScriptRuntime? {
+         let key = "\(source.id)|\(script.hashValue)"
++        runtimeCacheLock.lock()
++        defer { runtimeCacheLock.unlock() }
+         if let cached = cache[key] { return cached }
+         guard let runtime = SonicoveLXScriptRuntime(source: source, script: script) else { return nil }
+         cache[key] = runtime
 diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsManager.swift
 new file mode 100644
 --- /dev/null
@@ -315,6 +1230,30 @@ new file mode 100644
 +        return []
 +    }
 +}
+diff --git a/Sonicove/LogViewer.swift b/Sonicove/LogViewer.swift
+--- a/Sonicove/LogViewer.swift
++++ b/Sonicove/LogViewer.swift
+@@ -134,7 +134,7 @@
+     }
+ 
+     private static let replacements: [(String, String)] = [
+-        ("Sonicove 启动", "Sonicove started"),
++        ("Music 启动", "Music started"),
+         ("版本", "version"),
+         ("搜索完成", "Search completed"),
+         ("搜索失败", "Search failed"),
+diff --git a/Sonicove/LoginView.swift b/Sonicove/LoginView.swift
+--- a/Sonicove/LoginView.swift
++++ b/Sonicove/LoginView.swift
+@@ -28,7 +28,7 @@
+                 Image(systemName: "beats.headphones")
+                     .font(.system(size: 54, weight: .light))
+                     .foregroundStyle(LinearGradient.sonicoveAccent)
+-                Text("Sonicove")
++                Text("Music")
+                     .font(SonicoveFont.appFont(34, .bold))
+                     .foregroundStyle(Color.sonicoveLabel)
+                 Text("登录网易云音乐，同步你的歌单")
 diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
 --- a/Sonicove/Models.swift
 +++ b/Sonicove/Models.swift
@@ -419,6 +1358,39 @@ diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
          }
          return result
      }
+diff --git a/Sonicove/OnboardingView.swift b/Sonicove/OnboardingView.swift
+--- a/Sonicove/OnboardingView.swift
++++ b/Sonicove/OnboardingView.swift
+@@ -18,7 +18,7 @@
+     private var isEnglish: Bool { languageRaw == AppLanguage.english.rawValue }
+     private var nextText: String { isEnglish ? "Next" : "下一步" }
+     private var skipText: String { isEnglish ? "Skip Intro" : "跳过介绍" }
+-    private var enterText: String { isEnglish ? "Enter Sonicove" : "进入软件" }
++    private var enterText: String { isEnglish ? "Enter Music" : "进入软件" }
+ 
+     var body: some View {
+         ZStack {
+@@ -182,7 +182,7 @@
+                 .shadow(color: Color.sonicoveHighlight.opacity(0.45), radius: 24, y: 12)
+                 .padding(.bottom, 6)
+ 
+-            Text(isEnglish ? "Welcome to Sonicove" : "欢迎使用 Sonicove")
++            Text(isEnglish ? "Welcome to Music" : "欢迎使用 Music")
+                 .font(SonicoveFont.appFont(30, .bold))
+                 .foregroundStyle(Color.sonicoveLabel)
+ 
+@@ -352,9 +352,9 @@
+                 .foregroundStyle(Color.sonicoveLabel)
+ 
+             VStack(alignment: .leading, spacing: 10) {
+-                Text(isEnglish ? "· Sonicove is for personal learning and research only. Commercial and illegal use is prohibited." : "· Sonicove 只用作个人学习研究，禁止用于商业及非法用途，如产生法律纠纷与本人无关。")
++                Text(isEnglish ? "· Music is for personal learning and research only. Commercial and illegal use is prohibited." : "· Music 只用作个人学习研究，禁止用于商业及非法用途，如产生法律纠纷与本人无关。")
+                 Text(isEnglish ? "· Music APIs come from open-source GitHub projects. This app does not store audio. Please support official music services." : "· 音乐 API 来自于 GitHub 开源项目（非官方版 API），本软件不提供任何音频存储服务，如需下载音频，请支持正版！")
+-                Text(isEnglish ? "· Music copyrights belong to their respective platforms. Sonicove assumes no related legal liability." : "· 音乐版权归各网站所有，本站不承担任何法律责任和连带责任。")
++                Text(isEnglish ? "· Music copyrights belong to their respective platforms. Music assumes no related legal liability." : "· 音乐版权归各网站所有，本站不承担任何法律责任和连带责任。")
+             }
+             .font(SonicoveFont.appFont(13))
+             .foregroundStyle(Color.sonicoveSecondary)
 diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenceStore.swift
 --- a/Sonicove/PlatformPreferenceStore.swift
 +++ b/Sonicove/PlatformPreferenceStore.swift
@@ -770,7 +1742,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          flushListeningDuration()
          resetListeningProgress()
          let initialProgress = max(0, min(resumeAt ?? 0, max(song.duration, 0)))
-@@ -729,124 +712,184 @@
+@@ -729,124 +712,187 @@
          duration = song.duration
          progress = initialProgress
          lyricProgress = initialProgress
@@ -822,80 +1794,83 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +                wantsThirdParty ? thirdPartyChain.count : 0
 +            )
 +            let platforms: [SongSource] = [session.originSong.source] + session.switchOrder
-+            // 单次解析的总时间预算（运行中失败继续降级链时重新计时），避免极端情况下一直卡在解析阶段。
++            // 单次解析的总时间预算（运行中失败继续降级链时重新计时）。
 +            let deadline = (continueLadder ? Date() : session.startedAt).addingTimeInterval(75)
 +
 +            var working = session
 +            var chosenSong = song
 +            var chosen: LadderAttempt?
-+            /// 官方源只给到比所选更低一档的资源时先记下来：同一平台第三方源仍按所选音质试一次，
-+            /// 还拿不到就先用它开声，避免为了追一档音质把所有平台都试一遍导致长时间不出声。
-+            var downgradedSong: Song?
-+            var downgradedAttempt: LadderAttempt?
 +
-+            // 统一降级链：选定音质 → 当前平台（官方 → 第三方）→ 切换平台（官方 → 第三方）
-+            // → 降低一档音质 → 循环，全部失败才切歌。
-+            // attempted 按平台实际可实现的等效档位去重；运行中失败回来后从这里接着往下走。
-+            ladder: for level in 0..<max(levelCount, 1) {
++            // 统一降级链（平台优先）：
++            // 点播平台内：官方（所选音质）→ 第三方（所选音质）→ 降一档音质再循环；
++            // 当前平台彻底没有可播地址才换下一个平台，全部失败才切歌。
++            // 之前「每一档音质把所有平台都试一遍」在真实网络上太慢（第三方 7 个脚本 + 官方多通道），
++            // 往往几十秒都出不来声；现改为先在当前平台内拿到能播的地址。
++            // attempted 记录已试过的等效档位组合，运行中失败回来会跳过它们继续往下走。
++            platformLoop: for platform in platforms {
 +                if Task.isCancelled { return }
-+                let officialQuality = officialChain[min(level, officialChain.count - 1)]
-+                let thirdRequested = thirdPartyChain[min(level, thirdPartyChain.count - 1)]
-+                for platform in platforms {
-                     if Task.isCancelled { return }
-+                    if Date() > deadline { break ladder }
-+                    let attemptSong: Song?
-+                    if platform == working.originSong.source {
-+                        attemptSong = working.originSong
-+                    } else if let cached = working.matchedSongs[platform] {
-+                        attemptSong = cached
-+                    } else if working.searchedSources.contains(platform) {
-+                        attemptSong = nil
++                if Date() > deadline { break }
++                let attemptSong: Song?
++                if platform == working.originSong.source {
++                    attemptSong = working.originSong
++                } else if let cached = working.matchedSongs[platform] {
++                    attemptSong = cached
++                } else if working.searchedSources.contains(platform) {
++                    attemptSong = nil
++                } else {
++                    working.searchedSources.insert(platform)
++                    if let candidate = await self.matchingSong(working.originSong, on: platform) {
++                        working.matchedSongs[platform] = candidate
++                        attemptSong = candidate
 +                    } else {
-+                        working.searchedSources.insert(platform)
-+                        if let candidate = await self.matchingSong(working.originSong, on: platform) {
-+                            working.matchedSongs[platform] = candidate
-+                            attemptSong = candidate
-+                        } else {
-+                            attemptSong = nil
-+                        }
++                        attemptSong = nil
 +                    }
-+                    guard let attemptSong else { continue }
-+                    if wantsOfficial {
++                }
++                guard let attemptSong else { continue }
++
++                // 官方接口静默给了比所选低的档位（典型是网易云）时先记下当本平台保底。
++                var platformDowngraded: LadderAttempt?
++                var officialSettled = false
++                for level in 0..<max(levelCount, 1) {
+                     if Task.isCancelled { return }
++                    if Date() > deadline { break platformLoop }
++                    let officialQuality = officialChain[min(level, officialChain.count - 1)]
++                    let thirdRequested = thirdPartyChain[min(level, thirdPartyChain.count - 1)]
++                    if wantsOfficial, !officialSettled {
 +                        let effectiveOfficial = Self.effectiveOfficialQuality(for: platform, requested: officialQuality)
 +                        let combo = "\(platform.rawValue)|official|\(effectiveOfficial.rawValue)"
-+                        if working.attempted.insert(combo).inserted {
-+                            if let attempt = await self.resolveOfficialAtQuality(song: attemptSong, quality: officialQuality) {
-+                                if attempt.isDowngraded {
-+                                    // 只有点播平台自身的降级官方源才当作快速回退；其它平台的降级源
-+                                    // 不如回降档看当前平台，忽略即可。
-+                                    if platform == working.originSong.source {
-+                                        downgradedAttempt = attempt
-+                                        downgradedSong = attemptSong
-+                                    }
-+                                } else {
-+                                    chosen = attempt
-+                                    chosenSong = attemptSong
-+                                    break ladder
-+                                }
-+                            }
-+                        }
-+                    }
-+                    let thirdQuality = Self.effectiveThirdPartyQuality(thirdRequested, for: platform)
-+                    if wantsThirdParty {
-+                        let combo = "\(platform.rawValue)|thirdParty|\(thirdQuality.rawValue)"
-+                        if working.attempted.insert(combo).inserted {
-+                            if let attempt = await self.resolveThirdPartyAtQuality(song: attemptSong, quality: thirdQuality, strict: strictUnlock) {
++                        if working.attempted.insert(combo).inserted,
++                           let attempt = await self.resolveOfficialAtQuality(song: attemptSong, quality: officialQuality) {
++                            if attempt.isDowngraded {
++                                platformDowngraded = attempt
++                                officialSettled = true
++                            } else {
 +                                chosen = attempt
 +                                chosenSong = attemptSong
-+                                break ladder
++                                break platformLoop
 +                            }
 +                        }
 +                    }
-+                    // 该平台官方能播（只是档位低）且第三方源也没拿到所选音质：直接用这个降级结果。
-+                    if let downgradedAttempt, let downgradedSong {
-+                        chosen = downgradedAttempt
-+                        chosenSong = downgradedSong
-+                        break ladder
++                    if wantsThirdParty {
++                        let thirdQuality = Self.effectiveThirdPartyQuality(thirdRequested, for: platform)
++                        let combo = "\(platform.rawValue)|thirdParty|\(thirdQuality.rawValue)"
++                        if working.attempted.insert(combo).inserted,
++                           let attempt = await self.resolveThirdPartyWithTimeout(
++                                song: attemptSong,
++                                quality: thirdQuality,
++                                strict: strictUnlock,
++                                seconds: 8
++                           ) {
++                            chosen = attempt
++                            chosenSong = attemptSong
++                            break platformLoop
++                        }
++                    }
++                    // 第三方在所选音质没拿到结果，但本平台官方有可播的降级地址：先开声。
++                    if let platformDowngraded {
++                        chosen = platformDowngraded
++                        chosenSong = attemptSong
++                        break platformLoop
 +                    }
                  }
 -                urlString = nil
@@ -1044,7 +2019,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 当前歌曲已经通过第三方音源播放，或当前歌曲属于会员歌曲时，提前解析下一首。
-@@ -877,40 +920,6 @@
+@@ -877,40 +923,6 @@
          return queue[nextIndex]
      }
  
@@ -1085,7 +2060,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// QQ 歌曲兜底：官方失败后只走 QQ 第三方接口，不跨平台匹配同名歌曲。
      private func qqFallback(
          song: Song,
-@@ -918,7 +927,8 @@
+@@ -918,7 +930,8 @@
          thirdPartyQuality: ThirdPartyAudioQuality = .current,
          enableUnblock: Bool,
          strict: Bool = false,
@@ -1095,7 +2070,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      ) async -> (String?, UnblockService.Resolved?) {
          guard enableUnblock else {
              return (nil, nil)
-@@ -933,52 +943,11 @@
+@@ -933,52 +946,11 @@
              qqMediaMid: song.qqMediaMid,
              quality: thirdPartyQuality,
              strict: strict,
@@ -1151,7 +2126,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 不再按歌手硬拦截跨平台兜底，避免 QQ 官方失败后把可播的网易云链路一并阻断。
-@@ -1013,211 +982,15 @@
+@@ -1013,211 +985,15 @@
          return nil
      }
  
@@ -1365,7 +2340,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          prepareForSystemPlayback()
          configureAudioSession()
          UIApplication.shared.beginReceivingRemoteControlEvents()
-@@ -1272,11 +1045,7 @@
+@@ -1272,11 +1048,7 @@
                        self.currentSong?.identityKey == loadedSong.identityKey else { return }
                  if item.status == .readyToPlay { return }
                  guard item.status == .failed else { return }
@@ -1378,7 +2353,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              }
          }
          timeControlStatusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-@@ -1312,11 +1081,7 @@
+@@ -1312,11 +1084,7 @@
                                self.currentSong?.identityKey == loadedSong.identityKey,
                                player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                                !self.playbackConfirmed else { return }
@@ -1391,7 +2366,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                              song: loadedSong,
                              reason: "播放地址长时间未响应"
                          )
-@@ -1339,6 +1104,9 @@
+@@ -1339,6 +1107,9 @@
                            item.status == .readyToPlay,
                            !self.playbackConfirmed else { return }
                      self.playbackConfirmed = true
@@ -1401,7 +2376,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                      self.showPendingThirdPartyVIPNoticeIfNeeded()
                  }
                  self.playbackConfirmationWorkItem = confirmation
-@@ -1366,6 +1134,11 @@
+@@ -1366,6 +1137,11 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
@@ -1413,7 +2388,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -1413,11 +1186,7 @@
+@@ -1413,11 +1189,7 @@
              guard let self,
                    self.player?.currentItem === item,
                    self.currentSong?.identityKey == loadedSong.identityKey else { return }
@@ -1426,7 +2401,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          updateNowPlaying()
      }
-@@ -1443,13 +1212,6 @@
+@@ -1443,13 +1215,6 @@
                finalizedFailureSongKey != failedSong.identityKey else {
              loadFailed = true
              isBuffering = false
@@ -1440,7 +2415,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              isPlaying = false
              stopAudioSessionWatchdog()
              return
-@@ -1493,66 +1255,6 @@
+@@ -1493,66 +1258,6 @@
          DispatchQueue.main.async(execute: workItem)
      }
  
@@ -1507,7 +2482,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      private func matchingSong(_ sourceSong: Song, on source: SongSource) async -> Song? {
          let keyword = [sourceSong.name, sourceSong.artists]
              .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-@@ -1626,12 +1328,6 @@
+@@ -1626,12 +1331,6 @@
          case .migu: return "咪咕音乐"
          case .qishui: return "汽水音乐"
          }
@@ -1520,7 +2495,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func playbackFailureMessage(for song: Song, reason: String, english: Bool = false) -> String {
-@@ -1698,8 +1394,10 @@
+@@ -1698,8 +1397,10 @@
          song: Song,
          quality: ThirdPartyAudioQuality,
          strict: Bool,
@@ -1532,7 +2507,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch song.source {
          case .netease:
              return await UnblockService.resolve(
-@@ -1709,7 +1407,9 @@
+@@ -1709,7 +1410,9 @@
                  songSource: .netease,
                  quality: quality,
                  strict: strict,
@@ -1543,7 +2518,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .qq:
              return await qqFallback(
-@@ -1718,7 +1418,8 @@
+@@ -1718,7 +1421,8 @@
                  thirdPartyQuality: quality,
                  enableUnblock: true,
                  strict: strict,
@@ -1553,7 +2528,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              ).1
          case .kugou:
              let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
-@@ -1730,7 +1431,9 @@
+@@ -1730,7 +1434,9 @@
                  songSource: .kugou,
                  kugouID: kugouID,
                  quality: quality,
@@ -1564,7 +2539,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,9 +1443,199 @@
+@@ -1740,9 +1446,220 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -1577,7 +2552,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +    }
 +
 +    /// 严格音质降级链的单次命中结果。
-+    private struct LadderAttempt {
++    private struct LadderAttempt: @unchecked Sendable {
 +        let urlString: String?
 +        let thirdParty: UnblockService.Resolved?
 +        let qualityLabel: String
@@ -1754,6 +2729,27 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        )
 +    }
 +
++    /// 第三方解析加上限时：脚本再慢也不能把整条降级链卡死。
++    private func resolveThirdPartyWithTimeout(
++        song: Song,
++        quality: ThirdPartyAudioQuality,
++        strict: Bool,
++        seconds: Double
++    ) async -> LadderAttempt? {
++        await withTaskGroup(of: LadderAttempt?.self) { group in
++            group.addTask {
++                await self.resolveThirdPartyAtQuality(song: song, quality: quality, strict: strict)
++            }
++            group.addTask {
++                try? await Task.sleep(nanoseconds: UInt64(max(0.1, seconds) * 1_000_000_000))
++                return nil
++            }
++            let first = await group.next() ?? nil
++            group.cancelAll()
++            return first
++        }
++    }
++
 +    /// 降级链命中其它平台的同名歌曲时，替换队列里的当前曲目，保证歌名/歌词/操作一致。
 +    @MainActor
 +    private func applyLadderSongSwitch(from original: Song, to target: Song) {
@@ -1765,7 +2761,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
  
-@@ -2423,10 +2316,12 @@
+@@ -2423,10 +2340,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -1780,7 +2776,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2368,20 @@
+@@ -2473,6 +2392,20 @@
          publishNowPlayingInfo()
      }
  
@@ -1801,7 +2797,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2393,9 @@
+@@ -2484,6 +2417,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -1811,7 +2807,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2415,7 @@
+@@ -2503,6 +2439,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -1819,10 +2815,35 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func setupRemoteCommands() {
+diff --git a/Sonicove/PlayerView.swift b/Sonicove/PlayerView.swift
+--- a/Sonicove/PlayerView.swift
++++ b/Sonicove/PlayerView.swift
+@@ -1799,7 +1799,7 @@
+                     .font(SonicoveFont.appFont(12, .semibold))
+                     .foregroundStyle(palette.secondary)
+                     .lineLimit(1)
+-                Text(song?.album ?? "Sonicove")
++                Text(song?.album ?? "Music")
+                     .font(SonicoveFont.appFont(10))
+                     .foregroundStyle(palette.secondary.opacity(0.85))
+                     .lineLimit(1)
 diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
 --- a/Sonicove/ProfileView.swift
 +++ b/Sonicove/ProfileView.swift
-@@ -38,8 +38,6 @@
+@@ -20,12 +20,6 @@
+ 
+     /// 设置页（外观 + 歌词翻译等）
+     @State private var showSettings = false
+-    /// 手动检查更新
+-    @State private var checkingUpdate = false
+-    /// 更新下载走 GitHub 加速镜像
+-    @AppStorage(UpdateChecker.acceleratorKey) private var updateAcceleratorEnabled = true
+-    @State private var updateResult: UpdateChecker.CheckResult?
+-    @State private var showUpdateResult = false
+     @State private var didRefreshProfileAccount = false
+     @State private var showAvatarPicker = false
+     /// 名片上传 / 预览 / 删除
+@@ -38,8 +32,6 @@
      @State private var profilePlatformFocused = false
      /// 下载管理面板
      @State private var showDownloadManager = false
@@ -1831,7 +2852,16 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      // 账号音源与同步：各平台登录弹窗与退出确认
      @State private var showNeteaseLogin = false
      @State private var showQQLogin = false
-@@ -218,7 +216,6 @@
+@@ -90,7 +82,7 @@
+ 
+     private var appVersionText: String {
+         let ver = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.2"
+-        return "Sonicove · \(ver)"
++        return "Music · \(ver)"
+     }
+ 
+     /// 登录状态的合并提示（展示各平台真实昵称）
+@@ -218,7 +210,6 @@
                      accountEntryCard
                      recentAndDownloadsCard
                      appearanceCard
@@ -1839,7 +2869,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                      profileVersionFooter
                  }
                  .padding(.horizontal, isNativeClean ? 24 : 16)
-@@ -256,14 +253,6 @@
+@@ -256,14 +247,6 @@
              WallpaperPhotoPicker(allowsMultiple: false) { data in
                  avatarStore.save(data: data)
              }
@@ -1854,7 +2884,43 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
          }
          .sheet(isPresented: $showDownloadManager) {
              DownloadManagerSheet()
-@@ -479,6 +468,13 @@
+@@ -360,26 +343,6 @@
+             settingsScreen(SettingsView(onClose: { showSettings = false }))
+                 .modifier(SonicoveSheetModifier(detents: [.fraction(0.62), .large], dragIndicator: true))
+                 .modifier(SettingsLiquidSheetPresentation())
+-        }
+-        .alert("检查更新", isPresented: $showUpdateResult, presenting: updateResult) { result in
+-            switch result {
+-            case .update(let info):
+-                Button("立即更新") { UIApplication.shared.open(info.downloadURL) }
+-                Button("取消", role: .cancel) {}
+-            case .upToDate:
+-                Button("好", role: .cancel) {}
+-            case .failed:
+-                Button("好", role: .cancel) {}
+-            }
+-        } message: { result in
+-            switch result {
+-            case .update(let info):
+-                Text("发现新版本 \(info.version)，是否前往 GitHub 下载更新？")
+-            case .upToDate:
+-                Text("当前已是最新版本 \(UpdateChecker.currentVersion)")
+-            case .failed:
+-                Text("检查失败，请检查网络后重试")
+-            }
+         }
+     }
+ 
+@@ -412,7 +375,7 @@
+                         .foregroundStyle(cardStore.current == nil ? Color.sonicoveLabel : Color.white)
+                         .textFieldStyle(.plain)
+                         .lineLimit(1)
+-                    Text(isEnglish ? "Your Sonicove listening record" : "Sonicove 本机听歌记录")
++                    Text(isEnglish ? "Your Music listening record" : "Music 本机听歌记录")
+                         .font(SonicoveFont.appFont(12, .medium))
+                         .foregroundStyle(cardStore.current == nil ? Color.sonicoveSecondary : Color.white.opacity(0.78))
+                         .lineLimit(1)
+@@ -479,6 +442,13 @@
  
      // MARK: - 账号音源与同步（固定显示）
  
@@ -1868,7 +2934,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      /// 账号音源与同步面板：各平台固定列出，点平台行登录 / 退出；
      /// 「平台显示」收在这一组的最后一行，点按后展开勾选。
      private var accountEntryCard: some View {
-@@ -495,12 +491,15 @@
+@@ -495,12 +465,15 @@
              .padding(.top, 14)
              .padding(.bottom, 8)
  
@@ -1890,7 +2956,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
              platformDisplayRow
  
              Text(sonicoveLocalized(
-@@ -530,18 +529,6 @@
+@@ -530,18 +503,6 @@
      /// 最近播放 + 下载管理：同一张卡片里上下两行，中间只有细分割线，没有任何间距
      private var recentAndDownloadsCard: some View {
          VStack(spacing: 0) {
@@ -1909,7 +2975,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
              profileEntryRow(
                  icon: "clock.fill",
                  iconTint: Color(red: 0.98, green: 0.60, blue: 0.18),
-@@ -621,46 +608,6 @@
+@@ -621,46 +582,6 @@
              .contentShape(Rectangle())
          }
          .buttonStyle(GlassPressButtonStyle(scale: 0.985))
@@ -1956,7 +3022,88 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      }
  
      /// 外观：跟随系统 / 浅色 / 深色（原设置页的「主题模式」，移到这里）
-@@ -1466,7 +1413,6 @@
+@@ -1041,71 +962,6 @@
+         .buttonStyle(GlassPressButtonStyle(scale: 0.97))
+     }
+ 
+-    /// 检查更新
+-    private var updateLinkCard: some View {
+-        VStack(spacing: 0) {
+-            Button {
+-                SonicoveHaptics.tap()
+-                guard !checkingUpdate else { return }
+-                checkingUpdate = true
+-                Task {
+-                    let result = await UpdateChecker.checkNow()
+-                    await MainActor.run {
+-                        checkingUpdate = false
+-                        updateResult = result
+-                        showUpdateResult = true
+-                    }
+-                }
+-            } label: {
+-                HStack(spacing: 10) {
+-                    Image(systemName: checkingUpdate ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill")
+-                        .font(.system(size: 15))
+-                        .foregroundStyle(Color.sonicoveHighlight)
+-                        .frame(width: 26)
+-                        .rotationEffect(.degrees(checkingUpdate ? 360 : 0))
+-                        .animation(checkingUpdate ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: checkingUpdate)
+-                    VStack(alignment: .leading, spacing: 2) {
+-                        Text(checkingUpdate ? "正在检查…" : "检查更新")
+-                            .font(SonicoveFont.appFont(14, .semibold))
+-                            .foregroundStyle(Color.sonicoveLabel)
+-                    }
+-                    Spacer()
+-                }
+-                .padding(16)
+-            }
+-            .buttonStyle(.plain)
+-            .disabled(checkingUpdate)
+-
+-            Divider()
+-                .overlay(Color.sonicoveComment.opacity(0.14))
+-                .padding(.horizontal, 16)
+-
+-            HStack(spacing: 10) {
+-                Image(systemName: "bolt.horizontal.circle.fill")
+-                    .font(.system(size: 15))
+-                    .foregroundStyle(Color.sonicoveHighlight)
+-                    .frame(width: 26)
+-                VStack(alignment: .leading, spacing: 2) {
+-                    Text("更新下载走加速")
+-                        .font(SonicoveFont.appFont(14, .semibold))
+-                        .foregroundStyle(Color.sonicoveLabel)
+-                    Text("镜像加速 GitHub，直连慢时保持开启")
+-                        .font(SonicoveFont.appFont(11))
+-                        .foregroundStyle(Color.sonicoveComment)
+-                }
+-                Spacer(minLength: 8)
+-                Toggle("", isOn: $updateAcceleratorEnabled)
+-                    .labelsHidden()
+-                    .tint(Color.sonicoveHighlight)
+-            }
+-            .padding(16)
+-        }
+-        .background {
+-            SonicoveGlass(shape: RoundedRectangle(cornerRadius: 22, style: .continuous))
+-        }
+-        .sonicoveCardShadow(radius: 9, y: 3)
+-    }
+-
+     /// ID 右侧的音频柱状图：点击上传名片，长按删除当前名片
+     private var profileCardButton: some View {
+         Button {
+@@ -1169,7 +1025,7 @@
+                     Text("扫码加入交流群")
+                         .font(SonicoveFont.appFont(15, .semibold))
+                         .foregroundStyle(Color.sonicoveLabel)
+-                    Text("如二维码过期，可在 GitHub 或更新说明中获取最新入口")
++                    Text("如二维码过期，可在 GitHub 获取最新入口")
+                         .font(SonicoveFont.appFont(11))
+                         .foregroundStyle(Color.sonicoveComment)
+                         .multilineTextAlignment(.center)
+@@ -1466,7 +1322,6 @@
      @AppStorage(SonicoveLiquidTint.opacityKey) private var liquidTintOpacity = SonicoveLiquidTint.defaultOpacity
      // 界面精简开关
      @AppStorage("sonicove.hideAppearanceToggle") private var hideAppearanceToggle = false
@@ -1964,7 +3111,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @AppStorage("sonicove.globalFloatingDensity") private var globalFloatingDensity = 1.0
      @AppStorage("sonicove.globalFloatingSize") private var globalFloatingSize = 1.0
      @AppStorage("sonicove.globalFloatingSpeed") private var globalFloatingSpeed = 1.0
-@@ -1493,7 +1439,6 @@
+@@ -1493,7 +1348,6 @@
      @AppStorage("sonicove.audio.mixothers.v1") private var mixesWithOthers = false
      @AppStorage("sonicove.nowPlaying.enabled.v1") private var nowPlayingEnabled = true
      @AppStorage("sonicove.audioQuality") private var playbackAudioQualityRaw = SonicoveAudioQuality.hires.rawValue
@@ -1972,7 +3119,103 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
      @AppStorage(PlayerManager.playbackSourcePreferenceKey) private var playbackSourcePreferenceRaw = PlaybackSourcePreference.automatic.rawValue
      @AppStorage(NetworkAudioQuality.connectionAwareKey) private var connectionAwareQuality = false
      @AppStorage(NetworkAudioQuality.wifiOfficialKey) private var wifiPlaybackAudioQualityRaw = SonicoveAudioQuality.hires.rawValue
-@@ -2578,18 +2523,6 @@
+@@ -1552,8 +1406,6 @@
+     @State private var wallpaperAppearanceTarget: SonicoveWallpaperAppearance = .light
+     @State private var showFontImporter = false
+     @State private var showGreetingFontImporter = false
+-    /// 更新日志
+-    @State private var showChangelog = false
+     @State private var backupDoc: BackupDocument?
+     @State private var showExportBackup = false
+     @State private var showRestorePicker = false
+@@ -1567,9 +1419,6 @@
+     @State private var backupMessage: String?
+     @State private var clearingImageCache = false
+     @State private var showAccountHub = false
+-    @State private var checkingUpdate = false
+-    @State private var updateResult: UpdateChecker.CheckResult?
+-    @State private var showUpdateResult = false
+     @State private var disclaimerExpanded = false
+     @State private var showFloatingImagePicker = false
+     @State private var showTabVisibilitySettings = false
+@@ -1940,15 +1789,11 @@
+             }
+             .ignoresSafeArea()
+         }
+-        .sheet(isPresented: $showChangelog) {
+-            ChangelogListView()
+-                .environmentObject(theme)
+-        }
+         .fileExporter(
+             isPresented: $showExportBackup,
+             document: backupDoc,
+             contentType: .json,
+-            defaultFilename: "Sonicove设置备份-\(Self.backupDateString())"
++            defaultFilename: "Music设置备份-\(Self.backupDateString())"
+         ) { result in
+             switch result {
+             case .success:
+@@ -1962,24 +1807,6 @@
+         .sheet(isPresented: $showSourceManager) {
+             ThirdPartySourceManagerSheet()
+                 .environmentObject(theme)
+-        }
+-        .alert("检查更新", isPresented: $showUpdateResult, presenting: updateResult) { result in
+-            switch result {
+-            case .update(let info):
+-                Button("立即更新") { UIApplication.shared.open(info.downloadURL) }
+-                Button("取消", role: .cancel) {}
+-            case .upToDate, .failed:
+-                Button("好", role: .cancel) {}
+-            }
+-        } message: { result in
+-            switch result {
+-            case .update(let info):
+-                Text("发现新版本 (info.version)，是否前往更新页？")
+-            case .upToDate:
+-                Text("当前已是最新版本")
+-            case .failed:
+-                Text("检查失败，请检查网络后重试")
+-            }
+         }
+         .sheet(isPresented: $showEqualizer) {
+             EqualizerSettingsView()
+@@ -2086,15 +1913,14 @@
+     private var showPlaybackSettings: Bool { settingsMatches("播放 触感 锁屏 灵动岛 收藏") }
+     private var showEqualizerSettings: Bool { settingsMatches("均衡器 音效") }
+     private var showBackupSettings: Bool { settingsMatches("备份 恢复 导出 导入 缓存") }
+-    private var showChangelogSettings: Bool { settingsMatches("更新 日志 版本") }
+-    private var showSupportSettings: Bool { settingsMatches("帮助 声明 检查更新") }
++    private var showSupportSettings: Bool { settingsMatches("帮助 声明") }
+     private var showListeningStatsSettings: Bool { settingsMatches("听歌时长 播放统计 云同步 同步 iCloud") }
+     private var showRuntimeSettings: Bool { settingsMatches("运行环境 设备 系统 型号 标识 屏幕 尺寸 版本") }
+ 
+     private var hasSettingsSearchResults: Bool {
+         showAccountSettings || showAppearanceSettings || showPlatformSettings
+             || showAudioSettings || showPlaybackSettings || showEqualizerSettings
+-            || showBackupSettings || showChangelogSettings || showSupportSettings
++            || showBackupSettings || showSupportSettings
+             || showListeningStatsSettings || showRuntimeSettings
+     }
+ 
+@@ -2124,14 +1950,12 @@
+ 
+     @ViewBuilder
+     private var utilitySettingsGroup: some View {
+-        if showBackupSettings || showChangelogSettings || showSupportSettings {
++        if showBackupSettings || showSupportSettings {
+             SettingsCatalogGroup {
+                 if showBackupSettings { storageSection }
+                 if showBackupSettings { catalogDivider }
+                 if showBackupSettings { backupSection }
+-                if showBackupSettings && (showChangelogSettings || showSupportSettings) { catalogDivider }
+-                if showChangelogSettings { changelogSection }
+-                if showChangelogSettings && showSupportSettings { catalogDivider }
++                if showBackupSettings && showSupportSettings { catalogDivider }
+                 if showSupportSettings { settingsSupportSection }
+             }
+         }
+@@ -2578,18 +2402,6 @@
                      }
  
                      Divider().overlay(Color.sonicoveComment.opacity(0.15))
@@ -1991,7 +3234,7 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                      Button {
                          showSourceManager = true
                          SonicoveHaptics.tap()
-@@ -2747,18 +2680,6 @@
+@@ -2747,18 +2559,6 @@
                              .font(SonicoveFont.appFont(15))
                              .foregroundStyle(Color.sonicoveLabel)
                          Text(sonicoveLocalized("主页右上角的浅色 / 深色切换入口不再显示", "Hides the light/dark switch in the top-right corner"))
@@ -2010,6 +3253,85 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                              .font(SonicoveFont.appFont(11))
                              .foregroundStyle(Color.sonicoveComment)
                      }
+@@ -3676,35 +3476,6 @@
+         }
+     }
+ 
+-    /// 更新日志入口
+-    private var changelogSection: some View {
+-        VStack(alignment: .leading, spacing: 10) {
+-            Button {
+-                SonicoveHaptics.tap()
+-                showChangelog = true
+-            } label: {
+-                HStack(spacing: 12) {
+-                Image(systemName: "clock.arrow.circlepath")
+-                    .font(.system(size: 14))
+-                    .foregroundStyle(Color.sonicoveAmber)
+-                        .frame(width: 28)
+-                    Text("更新日志")
+-                        .font(SonicoveFont.appFont(15))
+-                        .foregroundStyle(Color.sonicoveLabel)
+-                    Spacer()
+-                    Text("v\(ChangelogStore.currentVersion)")
+-                        .font(SonicoveFont.appFont(12))
+-                        .foregroundStyle(Color.sonicoveComment)
+-                    Image(systemName: "chevron.right")
+-                        .font(.system(size: 12, weight: .semibold))
+-                        .foregroundStyle(Color.sonicoveComment.opacity(0.6))
+-                }
+-                .padding(.horizontal, 4)
+-                .padding(.vertical, 14)
+-            }
+-            .buttonStyle(.plain)
+-        }
+-    }
+     /// 储存与下载：真实缓存统计 + 一键清理 + 下载音质 + 保存歌词
+     @ViewBuilder
+     private var storageSection: some View {
+@@ -3978,7 +3749,7 @@
+         }
+         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+         payload["sonicove.backup.meta"] = [
+-            "app": "Sonicove",
++            "app": "Music",
+             "created": ISO8601DateFormatter().string(from: Date()),
+             "version": version,
+             "includedAccounts": includeAccounts,
+@@ -4195,25 +3966,6 @@
+ 
+     private var settingsSupportSection: some View {
+         VStack(alignment: .leading, spacing: 0) {
+-            VStack(spacing: 0) {
+-                settingsSupportButton(
+-                    icon: checkingUpdate ? "arrow.triangle.2.circlepath" : "checkmark.circle.fill",
+-                    title: checkingUpdate ? "正在检查更新…" : "检查更新",
+-                    tint: Color.sonicoveAmber
+-                ) {
+-                    guard !checkingUpdate else { return }
+-                    checkingUpdate = true
+-                    Task {
+-                        let result = await UpdateChecker.checkNow()
+-                        await MainActor.run {
+-                            checkingUpdate = false
+-                            updateResult = result
+-                            showUpdateResult = true
+-                        }
+-                    }
+-                }
+-            }
+-            catalogDivider
+             VStack(alignment: .leading, spacing: 8) {
+                 Button {
+                     withAnimation(.easeInOut(duration: 0.2)) { disclaimerExpanded.toggle() }
+@@ -4306,7 +4058,6 @@
+             .contentShape(Rectangle())
+         }
+         .buttonStyle(GlassPressButtonStyle(scale: 0.98))
+-        .disabled(checkingUpdate && title.hasPrefix("正在"))
+     }
+ 
+     private func normalizedFloatingImageBase64(from data: Data) -> String? {
 diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
 --- a/Sonicove/QQMusicAPI.swift
 +++ b/Sonicove/QQMusicAPI.swift
@@ -2075,6 +3397,187 @@ diff --git a/Sonicove/RootView.swift b/Sonicove/RootView.swift
  }
  private struct SidebarPlaylistGroup: Identifiable {
      let id: String
+@@ -159,9 +159,6 @@
+     @AppStorage("sonicove.uiStyle") private var uiStyleRaw = SonicoveUIStyle.liquid.rawValue
+     @AppStorage("sonicove.disableLiquidGlass") private var disableLiquidGlass = false
+     @AppStorage("sonicove.homeWallpaperBlur") private var homeWallpaperBlur = 0.0
+-    @State private var showWhatsNew = false
+-    @State private var updateInfo: UpdateChecker.ReleaseInfo?
+-    @State private var showUpdateAlert = false
+     @State private var showHomePlatformMenu = false
+     @State private var sidebarRemotePlaylists: [Playlist] = []
+     @State private var sidebarLocalPlaylist: LocalPlaylist?
+@@ -321,19 +318,11 @@
+             ToastView(center: ToastCenter.shared)
+         }
+         .onAppear {
+-            if disclaimerAccepted, ChangelogStore.shouldShowWhatsNew {
+-                showWhatsNew = true
+-            }
+             HighRefreshKeeper.shared.configure(enabled: enableHighRefresh)
+             normalizeTabSelection()
+         }
+         .onChange(of: enableHighRefresh) { value in
+             HighRefreshKeeper.shared.configure(enabled: value)
+-        }
+-        .onChange(of: disclaimerAccepted) { accepted in
+-            if accepted, ChangelogStore.shouldShowWhatsNew {
+-                showWhatsNew = true
+-            }
+         }
+         .onReceive(NotificationCenter.default.publisher(for: SonicoveTabVisibility.didChangeNotification)) { _ in
+             tabVisibility = SonicoveTabVisibility.load()
+@@ -348,9 +337,6 @@
+             withAnimation(.easeInOut(duration: 0.22)) {
+                 selection = .discover
+             }
+-        }
+-        .sheet(isPresented: $showWhatsNew) {
+-            WhatsNewSheet()
+         }
+         .sheet(item: $sidebarLocalPlaylist) { playlist in
+             LocalPlaylistDetailSheet(playlistID: playlist.id)
+@@ -368,33 +354,6 @@
+             QueueView()
+                 .environmentObject(player)
+                 .environmentObject(theme)
+-        }
+-        .task(id: disclaimerAccepted) {
+-            guard disclaimerAccepted else { return }
+-            if let info = await UpdateChecker.checkIfNeeded() {
+-                updateInfo = info
+-                showUpdateAlert = true
+-            }
+-        }
+-        .overlay {
+-            if showUpdateAlert, let info = updateInfo {
+-                UpdatePromptOverlay(
+-                    info: info,
+-                    onOpen: {
+-                        showUpdateAlert = false
+-                        UIApplication.shared.open(info.downloadURL)
+-                    },
+-                    onRemindLater: {
+-                        UpdateChecker.suppress(version: info.version)
+-                        showUpdateAlert = false
+-                    },
+-                    onDismiss: {
+-                        showUpdateAlert = false
+-                    }
+-                )
+-                .transition(.opacity)
+-                .zIndex(20)
+-            }
+         }
+     }
+ 
+@@ -1392,106 +1351,6 @@
+     }
+ }
+ 
+-private struct UpdatePromptOverlay: View {
+-    let info: UpdateChecker.ReleaseInfo
+-    let onOpen: () -> Void
+-    let onRemindLater: () -> Void
+-    let onDismiss: () -> Void
+-
+-    private var details: String {
+-        let body = info.body.trimmingCharacters(in: .whitespacesAndNewlines)
+-        return body.isEmpty ? "本次更新暂无详细说明。" : body
+-    }
+-
+-    var body: some View {
+-        ZStack {
+-            Color.black.opacity(0.38)
+-                .ignoresSafeArea()
+-                .contentShape(Rectangle())
+-                .onTapGesture(perform: onDismiss)
+-
+-            VStack(alignment: .leading, spacing: 0) {
+-                HStack(alignment: .top, spacing: 12) {
+-                    VStack(alignment: .leading, spacing: 4) {
+-                        Text("发现新版本")
+-                            .font(SonicoveFont.appFont(20, .bold))
+-                            .foregroundStyle(Color.sonicoveLabel)
+-                        Text("Sonicove \(info.version)")
+-                            .font(SonicoveFont.appFont(13, .semibold))
+-                            .foregroundStyle(Color.sonicoveAmber)
+-                    }
+-                    Spacer(minLength: 8)
+-                    Button(action: onDismiss) {
+-                        Image(systemName: "xmark")
+-                            .font(.system(size: 12, weight: .bold))
+-                            .foregroundStyle(Color.sonicoveComment)
+-                            .frame(width: 30, height: 30)
+-                            .background(Color.sonicoveGlassFill, in: Circle())
+-                    }
+-                    .buttonStyle(.plain)
+-                    .accessibilityLabel("关闭")
+-                }
+-
+-                Divider()
+-                    .overlay(Color.sonicoveComment.opacity(0.16))
+-                    .padding(.vertical, 14)
+-
+-                ScrollView {
+-                    VStack(alignment: .leading, spacing: 8) {
+-                        Text("更新内容")
+-                            .font(SonicoveFont.appFont(14, .semibold))
+-                            .foregroundStyle(Color.sonicoveLabel)
+-                        Text(details)
+-                            .font(SonicoveFont.appFont(13))
+-                            .foregroundStyle(Color.sonicoveComment)
+-                            .fixedSize(horizontal: false, vertical: true)
+-                        if let imageURL = info.notesImageURL {
+-                            AsyncImage(url: imageURL) { phase in
+-                                if let image = phase.image {
+-                                    image.resizable().scaledToFit()
+-                                } else if phase.error == nil {
+-                                    ProgressView().frame(maxWidth: .infinity, minHeight: 70)
+-                                }
+-                            }
+-                            .frame(maxWidth: .infinity)
+-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+-                        }
+-                    }
+-                    .frame(maxWidth: .infinity, alignment: .leading)
+-                }
+-                .frame(maxHeight: 260)
+-
+-                VStack(spacing: 10) {
+-                    Button(action: onOpen) {
+-                        Text("立即更新")
+-                            .font(SonicoveFont.appFont(14, .semibold))
+-                            .foregroundStyle(.white)
+-                            .frame(maxWidth: .infinity)
+-                            .padding(.vertical, 12)
+-                            .background(Capsule().fill(Color.sonicoveAmber))
+-                    }
+-                    .buttonStyle(.plain)
+-
+-                    Button("以后再说", action: onRemindLater)
+-                        .font(SonicoveFont.appFont(13, .semibold))
+-                        .foregroundStyle(Color.sonicoveComment)
+-                        .frame(maxWidth: .infinity)
+-                        .padding(.vertical, 4)
+-                        .buttonStyle(.plain)
+-                }
+-                .padding(.top, 18)
+-            }
+-            .padding(20)
+-            .frame(maxWidth: 360)
+-            .background {
+-                SonicoveGlass(shape: RoundedRectangle(cornerRadius: 24, style: .continuous))
+-            }
+-            .sonicoveCardShadow(radius: 16, y: 8)
+-            .padding(.horizontal, 24)
+-        }
+-    }
+-}
+-
+ // MARK: - 系统 TabBar 清透风格（实例级配置）
+ // 系统 TabView 创建之后，`UITabBar.appearance()` 全局代理对已存在的实例不再生效，
+ // 所以每个 tab 页面内放一个 TabBarAppearanceConfigurator，通过 tabBarController
 diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 --- a/Sonicove/SearchView.swift
 +++ b/Sonicove/SearchView.swift
@@ -2147,6 +3650,18 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              let groups = await withTaskGroup(of: [Album].self, returning: [[Album]].self) { group in
                  for candidate in providers {
                      group.addTask { await self.catalogAlbums(keyword: keyword, provider: candidate, limit: limit) }
+diff --git a/Sonicove/SonicoveLogger.swift b/Sonicove/SonicoveLogger.swift
+--- a/Sonicove/SonicoveLogger.swift
++++ b/Sonicove/SonicoveLogger.swift
+@@ -54,7 +54,7 @@
+     }()
+ 
+     private init() {
+-        log("Sonicove 启动（版本 \(Self.appVersion)）", level: .info)
++        log("Music 启动（版本 \(Self.appVersion)）", level: .info)
+     }
+ 
+     static var appVersion: String {
 diff --git a/Sonicove/ThirdPartySourceManagerSheet.swift b/Sonicove/ThirdPartySourceManagerSheet.swift
 --- a/Sonicove/ThirdPartySourceManagerSheet.swift
 +++ b/Sonicove/ThirdPartySourceManagerSheet.swift
@@ -2428,6 +3943,309 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
          for songID in songIDs {
              for quality in qualities {
                  if let resolved = await LXScriptSourceRunner.shared.resolve(
+diff --git a/Sonicove/UpdateChecker.swift b/Sonicove/UpdateChecker.swift
+deleted file mode 100644
+--- a/Sonicove/UpdateChecker.swift
++++ /dev/null
+@@ -1,298 +0,0 @@
+-import Foundation
+-
+-struct UpdateChecker {
+-    /// 更新源仓库
+-    static let repoPath = "xuni-xiaoyu/Sonicove"
+-    static let releasePageURL = URL(string: "https://github.com/\(repoPath)/releases/latest")!
+-
+-    /// 内置 GitHub 加速：直连慢或被阻断时，下载链接与 API 请求会自动走镜像。
+-    /// 关闭开关后仅走 GitHub 直连。
+-    static let acceleratorKey = "sonicove.update.acceleratorEnabled"
+-    /// 下载加速镜像前缀（按顺序取用，第一个作为默认）
+-    static let acceleratorPrefixes = [
+-        "https://ghfast.top/",
+-        "https://gh-proxy.com/",
+-        "https://github.moeyy.xyz/"
+-    ]
+-    /// GitHub API 镜像（api.github.com 在国内经常不可达）
+-    static let apiMirrorPrefixes = [
+-        "https://api.kkgithub.com",
+-        "https://gh-proxy.com/https://api.github.com",
+-        "https://ghfast.top/https://api.github.com"
+-    ]
+-
+-    private static let latestPath = "/repos/\(repoPath)/releases/latest"
+-    private static let releasesPath = "/repos/\(repoPath)/releases?per_page=100"
+-    private static let minimumHistoryVersion = "1.6.5"
+-    private static let suppressedVersionKey = "sonicove.updateCheck.suppressedVersion"
+-
+-    // MARK: - 加速开关
+-
+-    static var isAcceleratorEnabled: Bool {
+-        get {
+-            if UserDefaults.standard.object(forKey: acceleratorKey) == nil { return true }
+-            return UserDefaults.standard.bool(forKey: acceleratorKey)
+-        }
+-        set {
+-            UserDefaults.standard.set(newValue, forKey: acceleratorKey)
+-            UserDefaults.standard.synchronize()
+-        }
+-    }
+-
+-    /// 给 github.com 链接套上加速前缀；不可加速时返回 nil。
+-    static func acceleratedURL(_ url: URL) -> URL? {
+-        guard isAcceleratorEnabled,
+-              let host = url.host?.lowercased(),
+-              host == "github.com" || host.hasSuffix(".github.com") || host.hasSuffix("githubusercontent.com"),
+-              let prefix = acceleratorPrefixes.first
+-        else { return nil }
+-        let raw = url.absoluteString
+-        if acceleratorPrefixes.contains(where: { raw.hasPrefix($0) }) { return nil }
+-        return URL(string: prefix + raw)
+-    }
+-
+-    /// 下载链接的候选地址（加速优先，直连兜底）
+-    static func downloadCandidates(_ url: URL) -> [URL] {
+-        guard isAcceleratorEnabled else { return [url] }
+-        let host = url.host?.lowercased() ?? ""
+-        guard host == "github.com" || host.hasSuffix(".github.com") else { return [url] }
+-        let raw = url.absoluteString
+-        if acceleratorPrefixes.contains(where: { raw.hasPrefix($0) }) { return [url] }
+-        let mirrors = acceleratorPrefixes.compactMap { URL(string: $0 + raw) }
+-        return mirrors + [url]
+-    }
+-
+-    /// 实际用于「立即更新」的地址
+-    static func preferredDownloadURL(_ url: URL) -> URL {
+-        downloadCandidates(url).first ?? url
+-    }
+-
+-    // MARK: - 数据结构
+-
+-    struct ReleaseInfo {
+-        let version: String
+-        let name: String
+-        let body: String
+-        let htmlURL: URL
+-        let notesImageURL: URL?
+-        let notesTextColorHex: String?
+-        /// Release 里上传的 IPA 直链（未加速）
+-        var ipaURL: URL?
+-
+-        init(version: String,
+-             name: String,
+-             body: String,
+-             htmlURL: URL,
+-             notesImageURL: URL?,
+-             notesTextColorHex: String?,
+-             ipaURL: URL? = nil) {
+-            self.version = version
+-            self.name = name
+-            self.body = body
+-            self.htmlURL = htmlURL
+-            self.notesImageURL = notesImageURL
+-            self.notesTextColorHex = notesTextColorHex
+-            self.ipaURL = ipaURL
+-        }
+-
+-        /// 点了「立即更新」后打开的地址：优先加速的 IPA 直链，其次加速后的发布页。
+-        var downloadURL: URL {
+-            if let ipaURL { return UpdateChecker.preferredDownloadURL(ipaURL) }
+-            // 没有 IPA 直链时，发布页也走加速镜像，避免直连打不开
+-            return UpdateChecker.acceleratedURL(htmlURL) ?? htmlURL
+-        }
+-
+-        /// 所有可用下载地址，按可用性排序
+-        var downloadAlternatives: [URL] {
+-            if let ipaURL { return UpdateChecker.downloadCandidates(ipaURL) }
+-            return [htmlURL]
+-        }
+-    }
+-
+-    enum CheckResult {
+-        case update(ReleaseInfo)
+-        case upToDate
+-        case failed
+-    }
+-
+-    static var currentVersion: String {
+-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+-    }
+-
+-    // MARK: - 检查更新
+-
+-    static func checkIfNeeded() async -> ReleaseInfo? {
+-        guard let info = try? await fetchLatest(), isNewer(info.version, than: currentVersion) else { return nil }
+-        if UserDefaults.standard.string(forKey: suppressedVersionKey) == info.version { return nil }
+-        return info
+-    }
+-
+-    static func checkNow() async -> CheckResult {
+-        do {
+-            let info = try await fetchLatest()
+-            return isNewer(info.version, than: currentVersion) ? .update(info) : .upToDate
+-        } catch {
+-            return .failed
+-        }
+-    }
+-
+-    static func suppress(version: String) {
+-        UserDefaults.standard.set(version, forKey: suppressedVersionKey)
+-        UserDefaults.standard.synchronize()
+-    }
+-
+-    static func fetchLatest() async throws -> ReleaseInfo {
+-        let data = try await fetchJSON(path: latestPath, timeout: 10)
+-        guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+-              let tag = json["tag_name"] as? String,
+-              let html = json["html_url"] as? String,
+-              let url = URL(string: html) else {
+-            throw URLError(.cannotParseResponse)
+-        }
+-        let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+-        return ReleaseInfo(
+-            version: version,
+-            name: json["name"] as? String ?? tag,
+-            body: json["body"] as? String ?? "",
+-            htmlURL: url,
+-            notesImageURL: nil,
+-            notesTextColorHex: nil,
+-            ipaURL: ipaURL(fromAssets: json["assets"])
+-        )
+-    }
+-
+-    static func fetchHistory() async throws -> [ReleaseInfo] {
+-        let githubHistory = try await fetchGitHubHistory()
+-        return githubHistory.filter { !isNewer(minimumHistoryVersion, than: $0.version) }
+-    }
+-
+-    private static func fetchGitHubHistory() async throws -> [ReleaseInfo] {
+-        let data = try await fetchJSON(path: releasesPath, timeout: 8)
+-        let releases = try JSONDecoder().decode([GitHubReleasePayload].self, from: data)
+-        return releases.compactMap { release in
+-            guard !release.draft, !release.prerelease,
+-                  let tag = release.tagName,
+-                  let htmlURL = URL(string: release.htmlURL) else { return nil }
+-            let version = tag.hasPrefix("v") ? String(tag.dropFirst()) : tag
+-            let ipa = release.assets?.first { ($0.name ?? "").hasSuffix(".ipa") }
+-            return ReleaseInfo(
+-                version: version,
+-                name: release.name ?? tag,
+-                body: release.body ?? "",
+-                htmlURL: htmlURL,
+-                notesImageURL: nil,
+-                notesTextColorHex: nil,
+-                ipaURL: ipa.flatMap { $0.browserDownloadURL }.flatMap { URL(string: $0) }
+-            )
+-        }
+-    }
+-
+-    // MARK: - 网络（直连优先，失败自动切换镜像）
+-
+-    private static func fetchJSON(path: String, timeout: TimeInterval) async throws -> Data {
+-        var lastError: Error = URLError(.badServerResponse)
+-        var bases = ["https://api.github.com"]
+-        if isAcceleratorEnabled { bases += apiMirrorPrefixes }
+-        for base in bases {
+-            guard let url = URL(string: base + path) else { continue }
+-            var request = URLRequest(url: url)
+-            request.timeoutInterval = timeout
+-            request.cachePolicy = .reloadIgnoringLocalCacheData
+-            request.setValue("Sonicove/\(currentVersion)", forHTTPHeaderField: "User-Agent")
+-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+-            do {
+-                let (data, response) = try await URLSession.shared.data(for: request)
+-                guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+-                    lastError = URLError(.badServerResponse)
+-                    continue
+-                }
+-                // 镜像偶尔会返回 200 的 HTML 错误页，必须校验确实是 JSON
+-                guard (try? JSONSerialization.jsonObject(with: data)) != nil else {
+-                    lastError = URLError(.cannotParseResponse)
+-                    continue
+-                }
+-                return data
+-            } catch {
+-                lastError = error
+-                continue
+-            }
+-        }
+-        throw lastError
+-    }
+-
+-    private static func ipaURL(fromAssets assets: Any?) -> URL? {
+-        guard let list = assets as? [[String: Any]] else { return nil }
+-        for asset in list {
+-            guard let name = asset["name"] as? String, name.hasSuffix(".ipa"),
+-                  let raw = asset["browser_download_url"] as? String,
+-                  let url = URL(string: raw) else { continue }
+-            return url
+-        }
+-        return nil
+-    }
+-
+-    // MARK: - 版本比较
+-
+-    static func isNewer(_ remote: String, than current: String) -> Bool {
+-        func parts(_ v: String) -> [Int] {
+-            v.split(separator: ".").compactMap { Int($0) }
+-        }
+-        let r = parts(remote)
+-        let c = parts(current)
+-        let count = max(r.count, c.count)
+-        for i in 0..<count {
+-            let a = i < r.count ? r[i] : 0
+-            let b = i < c.count ? c[i] : 0
+-            if a != b { return a > b }
+-        }
+-        return false
+-    }
+-
+-}
+-
+-private struct GitHubReleasePayload: Decodable {
+-    let tagName: String?
+-    let name: String?
+-    let body: String?
+-    let htmlURL: String
+-    let draft: Bool
+-    let prerelease: Bool
+-    let assets: [GitHubAssetPayload]?
+-
+-    enum CodingKeys: String, CodingKey {
+-        case tagName = "tag_name"
+-        case name
+-        case body
+-        case htmlURL = "html_url"
+-        case draft
+-        case prerelease
+-        case assets
+-    }
+-
+-    init(from decoder: Decoder) throws {
+-        let container = try decoder.container(keyedBy: CodingKeys.self)
+-        tagName = try container.decodeIfPresent(String.self, forKey: .tagName)
+-        name = try container.decodeIfPresent(String.self, forKey: .name)
+-        body = try container.decodeIfPresent(String.self, forKey: .body)
+-        htmlURL = try container.decode(String.self, forKey: .htmlURL)
+-        draft = try container.decodeIfPresent(Bool.self, forKey: .draft) ?? false
+-        prerelease = try container.decodeIfPresent(Bool.self, forKey: .prerelease) ?? false
+-        assets = try container.decodeIfPresent([GitHubAssetPayload].self, forKey: .assets)
+-    }
+-}
+-
+-private struct GitHubAssetPayload: Decodable {
+-    let name: String?
+-    let browserDownloadURL: String?
+-
+-    enum CodingKeys: String, CodingKey {
+-        case name
+-        case browserDownloadURL = "browser_download_url"
+-    }
+-
+-    init(from decoder: Decoder) throws {
+-        let container = try decoder.container(keyedBy: CodingKeys.self)
+-        name = try container.decodeIfPresent(String.self, forKey: .name)
+-        browserDownloadURL = try container.decodeIfPresent(String.self, forKey: .browserDownloadURL)
+-    }
+-}
 diff --git a/project.yml b/project.yml
 --- a/project.yml
 +++ b/project.yml
