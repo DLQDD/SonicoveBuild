@@ -1,3 +1,130 @@
+diff --git a/Sonicove/CodaLyricsColumn.swift b/Sonicove/CodaLyricsColumn.swift
+--- a/Sonicove/CodaLyricsColumn.swift
++++ b/Sonicove/CodaLyricsColumn.swift
+@@ -89,7 +89,7 @@
+     }
+ 
+     private func primaryFontSize(width: CGFloat) -> CGFloat {
+-        min(34, max(24, 24 + (width - 320) * 0.022))
++        min(40, max(30, 30 + (width - 320) * 0.028))
+     }
+ 
+     private func row(line: LyricLine, isActive: Bool, fontSize: CGFloat, time: Double) -> some View {
+diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
+--- a/Sonicove/KugouMusicAPI.swift
++++ b/Sonicove/KugouMusicAPI.swift
+@@ -1375,14 +1375,14 @@
+         return result
+     }
+ 
+-    func songURL(song: Song, quality: SonicoveAudioQuality? = nil) async throws -> String? {
++    func songURL(song: Song, quality: SonicoveAudioQuality? = nil, exactQuality: Bool = false) async throws -> String? {
+         await refreshMembershipStatusIfNeeded()
+         let requestedQuality = quality ?? NetworkAudioQuality.officialPreferred
+         var primary = song.kugouHash
+         var qualityHashes = song.kugouQualityHashes
+         var albumAudioId = song.kugouAlbumAudioId
+         var albumId = song.kugouAlbumId
+-        if Self.qualityHashCandidates(primary: primary, qualityHashes: qualityHashes, quality: requestedQuality).isEmpty,
++        if Self.qualityHashCandidates(primary: primary, qualityHashes: qualityHashes, quality: requestedQuality, exact: exactQuality).isEmpty,
+            let completed = try? await completePlaybackMetadata(for: song) {
+             primary = completed.kugouHash ?? primary
+             qualityHashes = completed.kugouQualityHashes ?? qualityHashes
+@@ -1390,16 +1390,16 @@
+             albumId = completed.kugouAlbumId ?? albumId
+             SonicoveLogger.shared.log("酷狗播放元数据补齐：\(song.name) hash=\((primary ?? "").isEmpty ? "无" : "有") albumAudioId=\(albumAudioId ?? "")", level: .debug)
+         }
+-        let hashes = Self.qualityHashCandidates(primary: primary, qualityHashes: qualityHashes, quality: requestedQuality)
++        let hashes = Self.qualityHashCandidates(primary: primary, qualityHashes: qualityHashes, quality: requestedQuality, exact: exactQuality)
+         guard !hashes.isEmpty else { return nil }
+-        return try await songURL(hashes: hashes, albumAudioId: albumAudioId, albumId: albumId, quality: requestedQuality)
++        return try await songURL(hashes: hashes, albumAudioId: albumAudioId, albumId: albumId, quality: requestedQuality, exactQuality: exactQuality)
+     }
+ 
+     func songURL(hash: String, albumAudioId: String?, albumId: String?) async throws -> String? {
+         try await songURL(hashes: [hash], albumAudioId: albumAudioId, albumId: albumId, quality: NetworkAudioQuality.officialPreferred)
+     }
+ 
+-    private func songURL(hashes: [String], albumAudioId: String?, albumId: String?, quality: SonicoveAudioQuality) async throws -> String? {
++    private func songURL(hashes: [String], albumAudioId: String?, albumId: String?, quality: SonicoveAudioQuality, exactQuality: Bool = false) async throws -> String? {
+         let auth = KugouMusicAuth.shared
+         let vipTypes = Self.vipTypeCandidates(auth.vipType, loggedIn: auth.isLoggedIn)
+         var lastCode = 0
+@@ -1414,17 +1414,19 @@
+                 SonicoveLogger.shared.log("酷狗 KuGouMusicApi 播放地址命中：hash=\(hash.prefix(8))", level: .debug)
+                 return url
+             }
+-            for vipType in vipTypes {
+-                guard let result = try? await songURLOnce(hash: hash, albumAudioId: albumAudioId, albumId: albumId, vipType: vipType) else {
+-                    continue
+-                }
+-                lastCode = result.code
+-                lastStatus = result.status
+-                if let url = result.url, !url.isEmpty {
+-                    if vipType != auth.vipType {
+-                        SonicoveLogger.shared.log("酷狗播放地址命中：hash=\(hash.prefix(8)) vipType=\(vipType)", level: .debug)
++            if !exactQuality {
++                for vipType in vipTypes {
++                    guard let result = try? await songURLOnce(hash: hash, albumAudioId: albumAudioId, albumId: albumId, vipType: vipType) else {
++                        continue
+                     }
+-                    return url
++                    lastCode = result.code
++                    lastStatus = result.status
++                    if let url = result.url, !url.isEmpty {
++                        if vipType != auth.vipType {
++                            SonicoveLogger.shared.log("酷狗播放地址命中：hash=\(hash.prefix(8)) vipType=\(vipType)", level: .debug)
++                        }
++                        return url
++                    }
+                 }
+             }
+             // 酷狗新版客户端使用 v5/url。旧版 i/v2 在部分新曲和会员曲目上
+@@ -1442,10 +1444,13 @@
+                     return url
+                 }
+             }
+-            let web = try await songURLWebOnce(hash: hash, albumAudioId: albumAudioId, albumId: albumId)
+-            lastCode = web.code
+-            lastStatus = web.status
+-            if let url = web.url, !url.isEmpty { return url }
++            // 严格模式不再走不区分音质的旧通道，保证实际播放音质与选定音质一致。
++            if !exactQuality {
++                let web = try await songURLWebOnce(hash: hash, albumAudioId: albumAudioId, albumId: albumId)
++                lastCode = web.code
++                lastStatus = web.status
++                if let url = web.url, !url.isEmpty { return url }
++            }
+         }
+         let vipTypeText = vipTypes.map(String.init).joined(separator: "/")
+         SonicoveLogger.shared.log("酷狗播放地址为空：hash候选=\(hashes.count) vipType=\(vipTypeText) 已登录=\(auth.isLoggedIn ? "是" : "否") token=\(auth.token.isEmpty ? "无" : "有") dfid=\(auth.dfid.isEmpty ? "无" : "有") status=\(lastStatus) code=\(lastCode)", level: .debug)
+@@ -2427,8 +2432,25 @@
+         return result
+     }
+ 
+-    private static func qualityHashCandidates(primary: String?, qualityHashes: [String: String]?, quality requestedQuality: SonicoveAudioQuality? = nil) -> [String] {
++    private static func qualityHashCandidates(primary: String?, qualityHashes: [String: String]?, quality requestedQuality: SonicoveAudioQuality? = nil, exact: Bool = false) -> [String] {
+         let requested = requestedQuality ?? NetworkAudioQuality.officialPreferred
++        if exact {
++            let key: String
++            switch requested {
++            case .hires, .master: key = "hires"
++            case .lossless: key = "lossless"
++            case .exhigh, .higher: key = "exhigh"
++            case .standard: key = "standard"
++            }
++            if let hash = qualityHashes?[key]?.trimmingCharacters(in: .whitespacesAndNewlines).uppercased(), !hash.isEmpty {
++                return [hash]
++            }
++            if requested == .standard, let primary {
++                let trimmed = primary.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
++                if !trimmed.isEmpty { return [trimmed] }
++            }
++            return []
++        }
+         let order: [String]
+         switch requested {
+         case .hires, .master:
 diff --git a/Sonicove/LockScreenLyricsManager.swift b/Sonicove/LockScreenLyricsManager.swift
 new file mode 100644
 --- /dev/null
@@ -188,10 +315,459 @@ new file mode 100644
 +        return []
 +    }
 +}
+diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
+--- a/Sonicove/Models.swift
++++ b/Sonicove/Models.swift
+@@ -30,6 +30,13 @@
+         default:
+             return rawValue
+         }
++    }
++
++    /// 从高到低的官方音质降级链（用于按选定音质逐级降档）。
++    var fallbackChain: [SonicoveAudioQuality] {
++        let order: [SonicoveAudioQuality] = [.master, .hires, .lossless, .exhigh, .higher, .standard]
++        guard let start = order.firstIndex(of: self) else { return order }
++        return Array(order[start...])
+     }
+ 
+     /// 当前官方播放音质（默认 Hi-Res；服务端不可用时由各平台接口自行降级）。
+diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenceStore.swift
+--- a/Sonicove/PlatformPreferenceStore.swift
++++ b/Sonicove/PlatformPreferenceStore.swift
+@@ -142,52 +142,118 @@
+     }
+ }
+ 
++private struct PlatformPickerRowHeightKey: PreferenceKey {
++    static var defaultValue: CGFloat = 0
++    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
++        value = max(value, nextValue())
++    }
++}
++
+ struct PlatformPreferencePicker: View {
+     @ObservedObject private var store = PlatformPreferenceStore.shared
++    @State private var draggingRaw: String?
++    @State private var dragOffset: CGFloat = 0
++    @State private var rowHeight: CGFloat = 56
++
++    private let rowSpacing: CGFloat = 10
+ 
+     var body: some View {
+-        VStack(spacing: 10) {
++        VStack(spacing: rowSpacing) {
+             ForEach(store.orderedSearchProviders) { provider in
+-                Button {
+-                    SonicoveHaptics.select()
+-                    store.set(provider, enabled: !store.isEnabled(provider))
+-                } label: {
+-                    HStack(spacing: 12) {
+-                        if let imageName = provider.brandImageName {
+-                            Image(imageName)
+-                                .resizable()
+-                                .scaledToFit()
+-                                .frame(width: 28, height: 28)
+-                        } else {
+-                            Image(systemName: provider.icon)
+-                                .font(.system(size: 18, weight: .semibold))
+-                                .frame(width: 28, height: 28)
++                row(provider)
++                    .background {
++                        GeometryReader { proxy in
++                            Color.clear.preference(key: PlatformPickerRowHeightKey.self, value: proxy.size.height)
+                         }
+-                        VStack(alignment: .leading, spacing: 2) {
+-                            Text(LocalizedStringKey(provider.rawValue))
+-                                .font(SonicoveFont.appFont(14, .semibold))
+-                                .foregroundStyle(Color.sonicoveLabel)
+-                                Text(LocalizedStringKey(store.isEnabled(provider) ? "已显示" : "已隐藏"))
+-                                .font(SonicoveFont.appFont(11))
+-                                .foregroundStyle(Color.sonicoveComment)
++                    }
++                    .offset(y: draggingRaw == provider.rawValue ? dragOffset : 0)
++                    .zIndex(draggingRaw == provider.rawValue ? 1 : 0)
++                    .shadow(color: .black.opacity(draggingRaw == provider.rawValue ? 0.18 : 0), radius: 8, y: 3)
++            }
++        }
++        .onPreferenceChange(PlatformPickerRowHeightKey.self) { height in
++            if height > 10 { rowHeight = height }
++        }
++    }
++
++    private func row(_ provider: SearchProvider) -> some View {
++        let enabled = store.isEnabled(provider)
++        return HStack(spacing: 10) {
++            Button {
++                SonicoveHaptics.select()
++                store.set(provider, enabled: !enabled)
++            } label: {
++                HStack(spacing: 12) {
++                    if let imageName = provider.brandImageName {
++                        Image(imageName)
++                            .resizable()
++                            .scaledToFit()
++                            .frame(width: 28, height: 28)
++                    } else {
++                        Image(systemName: provider.icon)
++                            .font(.system(size: 18, weight: .semibold))
++                            .frame(width: 28, height: 28)
++                    }
++                    VStack(alignment: .leading, spacing: 2) {
++                        Text(LocalizedStringKey(provider.rawValue))
++                            .font(SonicoveFont.appFont(14, .semibold))
++                            .foregroundStyle(Color.sonicoveLabel)
++                        Text(LocalizedStringKey(enabled ? "已显示" : "已隐藏"))
++                            .font(SonicoveFont.appFont(11))
++                            .foregroundStyle(Color.sonicoveComment)
++                    }
++                    Spacer()
++                    Image(systemName: enabled ? "checkmark.circle.fill" : "circle")
++                        .font(.system(size: 20, weight: .semibold))
++                        .foregroundStyle(enabled ? Color.sonicoveAmber : Color.sonicoveComment)
++                }
++                .contentShape(Rectangle())
++            }
++            .buttonStyle(.plain)
++
++            // 拖动柄：上下拖动可调整平台顺序
++            Image(systemName: "line.3.horizontal")
++                .font(.system(size: 16, weight: .semibold))
++                .foregroundStyle(Color.sonicoveComment.opacity(0.7))
++                .frame(width: 34, height: 44)
++                .contentShape(Rectangle())
++                .highPriorityGesture(
++                    DragGesture(minimumDistance: 3)
++                        .onChanged { value in
++                            if draggingRaw != provider.rawValue {
++                                draggingRaw = provider.rawValue
++                                SonicoveHaptics.select()
++                            }
++                            dragOffset = value.translation.height
+                         }
+-                        Spacer()
+-                        Image(systemName: store.isEnabled(provider) ? "checkmark.circle.fill" : "circle")
+-                            .font(.system(size: 20, weight: .semibold))
+-                            .foregroundStyle(store.isEnabled(provider) ? Color.sonicoveAmber : Color.sonicoveComment)
+-                    }
+-                    .padding(12)
+-                    .background {
+-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+-                            .fill(store.isEnabled(provider) ? Color.sonicoveAmber.opacity(0.12) : Color.primary.opacity(0.04))
+-                    }
+-                    .overlay {
+-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+-                            .strokeBorder(store.isEnabled(provider) ? Color.sonicoveAmber.opacity(0.35) : Color.sonicoveComment.opacity(0.12), lineWidth: 0.8)
+-                    }
+-                }
+-                .buttonStyle(.plain)
+-            }
+-        }
+-    }
+-}
++                        .onEnded { value in
++                            let order = store.orderedSearchProviders
++                            if let from = order.firstIndex(of: provider) {
++                                let step = rowHeight + rowSpacing
++                                let shift = step > 0 ? Int((value.translation.height / step).rounded()) : 0
++                                let target = max(0, min(order.count - 1, from + shift))
++                                if target != from {
++                                    let destination = target > from ? target + 1 : target
++                                    withAnimation(.easeInOut(duration: 0.18)) {
++                                        store.moveProviders(fromOffsets: IndexSet(integer: from), toOffset: destination)
++                                    }
++                                }
++                            }
++                            withAnimation(.easeInOut(duration: 0.16)) {
++                                draggingRaw = nil
++                                dragOffset = 0
++                            }
++                        }
++                )
++        }
++        .padding(12)
++        .background {
++            RoundedRectangle(cornerRadius: 16, style: .continuous)
++                .fill(enabled ? Color.sonicoveAmber.opacity(0.12) : Color.primary.opacity(0.04))
++        }
++        .overlay {
++            RoundedRectangle(cornerRadius: 16, style: .continuous)
++                .strokeBorder(enabled ? Color.sonicoveAmber.opacity(0.35) : Color.sonicoveComment.opacity(0.12), lineWidth: 0.8)
++        }
++    }
++}
 diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 --- a/Sonicove/PlayerManager.swift
 +++ b/Sonicove/PlayerManager.swift
-@@ -1366,6 +1366,11 @@
+@@ -102,6 +102,8 @@
+     @Published private(set) var listeningDuration: TimeInterval = 0
+     /// 每次用户主动拖动进度或点击歌词都会递增，歌词视图据此立即重新定位。
+     @Published private(set) var seekRevision = 0
++    /// 当前实际播放音质文案（解析命中后更新）；空字符串表示尚未解析。
++    @Published private(set) var activeQualityLabel = ""
+     /// 歌词统一使用的播放游标，和播放器时间观察器使用同一个时间源。
+     /// 高频游标不再触发整个播放器模型发布，由 PlaybackClock 驱动进度条与歌词局部刷新。
+     private(set) var lyricProgress: Double = 0
+@@ -729,85 +731,82 @@
+         duration = song.duration
+         progress = initialProgress
+         lyricProgress = initialProgress
++        activeQualityLabel = ""
+         isPlaying = false
+         isBuffering = true
+         loadFailed = false
+         pushHistory(song)
+         savePersistedPlaybackState()
++        let switchOrder = platformSwitchOrder(excluding: song.source)
+         Task {
+-            var urlString: String?
+-            var resolvedThirdParty: UnblockService.Resolved?
+-            var qqOfficialBR: String?
+-            var attemptedQQOfficialBRs: [String] = []
+             let sourcePreference = PlaybackSourcePreference.current
+             // 只用官方时不触发第三方解析；只用第三方时完全跳过官方地址请求。
+-            let enableUnblock = externalSourcesEnabled && sourcePreference != .official
++            let wantsOfficial = sourcePreference != .thirdParty
++            let wantsThirdParty = sourcePreference == .thirdParty || (externalSourcesEnabled && sourcePreference != .official)
+             let strictUnlock = shouldLockOfficialOnly(song)
+-            let quality = (forceKugouStandard && song.source == .kugou) ? .standard : NetworkAudioQuality.officialPreferred
+-            let thirdPartyQuality = NetworkAudioQuality.thirdPartyPreferred
+-            for attempt in 0..<3 {
+-                if attempt > 0 {
+-                    try? await Task.sleep(nanoseconds: 800_000_000)
++            var officialChain = NetworkAudioQuality.officialPreferred.fallbackChain
++            if forceKugouStandard && song.source == .kugou {
++                officialChain = [.standard]
++            }
++            let thirdPartyChain = NetworkAudioQuality.thirdPartyPreferred.fallbackChain
++            let levelCount = max(
++                wantsOfficial ? officialChain.count : 0,
++                wantsThirdParty ? thirdPartyChain.count : 0
++            )
++
++            var matchedSongs: [Song] = []
++            var didMatchOtherPlatforms = false
++            var chosenSong = song
++            var chosen: LadderAttempt?
++
++            // 统一降级链：选定音质 →（当前平台：官方音源 → 第三方音源）
++            // →（切换平台：官方音源 → 第三方音源）→ 降低一档音质 → 循环，直到全部失败才切歌。
++            ladder: for level in 0..<max(levelCount, 1) {
++                if Task.isCancelled { return }
++                let officialQuality = officialChain[min(level, officialChain.count - 1)]
++                let thirdQuality = thirdPartyChain[min(level, thirdPartyChain.count - 1)]
++                var platformIndex = 0
++                while true {
+                     if Task.isCancelled { return }
++                    let attemptSong: Song
++                    if platformIndex == 0 {
++                        attemptSong = song
++                    } else {
++                        if !didMatchOtherPlatforms {
++                            didMatchOtherPlatforms = true
++                            for source in switchOrder {
++                                if Task.isCancelled { return }
++                                if let candidate = await self.matchingSong(song, on: source) {
++                                    matchedSongs.append(candidate)
++                                }
++                            }
++                        }
++                        let matchIndex = platformIndex - 1
++                        guard matchIndex < matchedSongs.count else { break }
++                        attemptSong = matchedSongs[matchIndex]
++                    }
++                    if wantsOfficial,
++                       let attempt = await self.resolveOfficialAtQuality(song: attemptSong, quality: officialQuality) {
++                        chosen = attempt
++                        chosenSong = attemptSong
++                        break ladder
++                    }
++                    if wantsThirdParty,
++                       let attempt = await self.resolveThirdPartyAtQuality(song: attemptSong, quality: thirdQuality, strict: strictUnlock) {
++                        chosen = attempt
++                        chosenSong = attemptSong
++                        break ladder
++                    }
++                    platformIndex += 1
+                 }
+-                urlString = nil
+-                resolvedThirdParty = nil
+-                qqOfficialBR = nil
+-                attemptedQQOfficialBRs = []
+-                if sourcePreference == .thirdParty {
+-                    resolvedThirdParty = await resolveThirdParty(
+-                        song: song,
+-                        quality: thirdPartyQuality,
+-                        strict: strictUnlock
+-                    )
+-                } else if song.source == .kugou {
+-                    urlString = try? await KugouMusicAPI.shared.songURL(song: song, quality: quality)
+-                    if urlString == nil {
+-                        resolvedThirdParty = await kugouFallback(
+-                            song: song,
+-                            thirdPartyQuality: thirdPartyQuality,
+-                            enableUnblock: enableUnblock
+-                        )
+-                    }
+-                } else if song.source == .qq, let mid = song.qqMid {
+-                    let officialResult = try? await QQMusicAPI.shared.songURLResult(
+-                        songmid: mid,
+-                        mediaMid: song.qqMediaMid,
+-                        quality: quality
+-                    )
+-                    urlString = officialResult?.url
+-                    qqOfficialBR = officialResult?.br
+-                    attemptedQQOfficialBRs = officialResult?.attemptedBRs ?? []
+-                    if urlString == nil {
+-                        (urlString, resolvedThirdParty) = await qqFallback(
+-                            song: song,
+-                            quality: quality,
+-                            thirdPartyQuality: thirdPartyQuality,
+-                            enableUnblock: enableUnblock,
+-                            strict: strictUnlock
+-                        )
+-                    }
+-                } else if song.source == .netease {
+-                    (urlString, resolvedThirdParty) = await neteaseResolve(
+-                        song: song,
+-                        quality: quality,
+-                        thirdPartyQuality: thirdPartyQuality,
+-                        enableUnblock: enableUnblock,
+-                        strict: strictUnlock
+-                    )
+-                } else {
+-                    resolvedThirdParty = await resolveThirdParty(
+-                        song: song,
+-                        quality: thirdPartyQuality,
+-                        strict: strictUnlock
+-                    )
+-                }
+-                if urlString != nil || resolvedThirdParty != nil { break }
+-            }
+-            if let resolved = resolvedThirdParty {
+-                let notice = self.thirdPartyVIPNotice(for: song, sourceTitle: resolved.sourceTitle)
++            }
++
++            if let chosen, let resolved = chosen.thirdParty {
++                let targetSong = chosenSong
++                let notice = self.thirdPartyVIPNotice(for: targetSong, sourceTitle: resolved.sourceTitle)
+                 await MainActor.run {
+                     guard generation == self.loadGeneration else { return }
++                    self.applyLadderSongSwitch(from: song, to: targetSong)
+                     self.setupPlayer(
+                         url: resolved.url,
+                         thirdPartyVIPNotice: notice,
+@@ -819,32 +818,38 @@
+                 }
+                 return
+             }
+-            guard let urlString, let url = URL(string: urlString) else {
++            if let chosen, let urlString = chosen.urlString, let url = URL(string: urlString) {
++                let targetSong = chosenSong
++                let qualityLabel = chosen.qualityLabel
++                let officialBR = chosen.qqOfficialBR
++                let attemptedBRs = chosen.attemptedQQOfficialBRs
+                 await MainActor.run {
+                     guard generation == self.loadGeneration else { return }
+-                    self.isBuffering = false
+-                    self.loadFailed = true
+-                    let failureMessage = sonicoveLocalized(
+-                        "播放失败：\(self.playbackFailureMessage(for: song, reason: "解析播放地址失败"))",
+-                        "Playback failed: \(self.playbackFailureMessage(for: song, reason: "解析播放地址失败", english: true))"
++                    self.applyLadderSongSwitch(from: song, to: targetSong)
++                    self.setupPlayer(
++                        url: url,
++                        resumeAt: initialProgress,
++                        qualityLabel: qualityLabel,
++                        qqOfficialBR: officialBR,
++                        attemptedQQOfficialBRs: attemptedBRs
+                     )
+-                    self.finishUnrecoverablePlaybackFailure(
+-                        song: song,
+-                        reason: "解析播放地址失败",
+-                        message: failureMessage
+-                    )
++                    self.prefetchNextThirdPartyIfNeeded(currentWasThirdParty: false, song: targetSong)
+                 }
+                 return
+             }
+             await MainActor.run {
+                 guard generation == self.loadGeneration else { return }
+-                self.setupPlayer(
+-                    url: url,
+-                    resumeAt: initialProgress,
+-                    qqOfficialBR: qqOfficialBR,
+-                    attemptedQQOfficialBRs: attemptedQQOfficialBRs
++                self.isBuffering = false
++                self.loadFailed = true
++                let failureMessage = sonicoveLocalized(
++                    "播放失败：\(self.playbackFailureMessage(for: song, reason: "解析播放地址失败"))",
++                    "Playback failed: \(self.playbackFailureMessage(for: song, reason: "解析播放地址失败", english: true))"
+                 )
+-                self.prefetchNextThirdPartyIfNeeded(currentWasThirdParty: false, song: song)
++                self.finishUnrecoverablePlaybackFailure(
++                    song: song,
++                    reason: "解析播放地址失败",
++                    message: failureMessage
++                )
+             }
+         }
+     }
+@@ -918,7 +923,8 @@
+         thirdPartyQuality: ThirdPartyAudioQuality = .current,
+         enableUnblock: Bool,
+         strict: Bool = false,
+-        excludedHosts: Set<String> = []
++        excludedHosts: Set<String> = [],
++        exactQuality: Bool = false
+     ) async -> (String?, UnblockService.Resolved?) {
+         guard enableUnblock else {
+             return (nil, nil)
+@@ -933,7 +939,9 @@
+             qqMediaMid: song.qqMediaMid,
+             quality: thirdPartyQuality,
+             strict: strict,
+-            excludedHosts: excludedHosts
++            excludedHosts: excludedHosts,
++            allowPlatformFallback: exactQuality ? false : nil,
++            exactQuality: exactQuality
+         )
+         return (nil, resolved)
+     }
+@@ -1062,7 +1070,8 @@
+                 song: song,
+                 quality: thirdPartyQuality,
+                 strict: strict,
+-                excludedHosts: excludedHostsForRetry
++                excludedHosts: excludedHostsForRetry,
++                exactQuality: true
+             )
+             await MainActor.run {
+                 guard generation == self.loadGeneration,
+@@ -1200,6 +1209,7 @@
+         resumeAt: Double = 0,
+         isThirdParty: Bool = false,
+         thirdPartyQuality: ThirdPartyAudioQuality? = nil,
++        qualityLabel: String? = nil,
+         qqOfficialBR: String? = nil,
+         attemptedQQOfficialBRs: [String] = []
+     ) {
+@@ -1208,12 +1218,14 @@
+             let quality = thirdPartyQuality ?? NetworkAudioQuality.thirdPartyPreferred
+             activeThirdPartyQuality = quality
+             activeQQOfficialBR = nil
++            activeQualityLabel = quality.displayName
+             if let songKey = currentSong?.identityKey {
+                 attemptedThirdPartyQualitiesBySong[songKey, default: []].insert(quality.rawValue)
+             }
+         } else {
+             activeThirdPartyQuality = nil
+             activeQQOfficialBR = qqOfficialBR
++            activeQualityLabel = qualityLabel ?? Self.qqBRQualityLabel(qqOfficialBR)
+             if let songKey = currentSong?.identityKey, !attemptedQQOfficialBRs.isEmpty {
+                 attemptedQQOfficialBRsBySong[songKey, default: []].formUnion(attemptedQQOfficialBRs)
+             }
+@@ -1366,6 +1378,11 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
@@ -203,7 +779,183 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -2423,10 +2428,12 @@
+@@ -1698,8 +1715,10 @@
+         song: Song,
+         quality: ThirdPartyAudioQuality,
+         strict: Bool,
+-        excludedHosts: Set<String> = []
++        excludedHosts: Set<String> = [],
++        exactQuality: Bool = false
+     ) async -> UnblockService.Resolved? {
++        let platformFallback: Bool? = exactQuality ? false : nil
+         switch song.source {
+         case .netease:
+             return await UnblockService.resolve(
+@@ -1709,7 +1728,9 @@
+                 songSource: .netease,
+                 quality: quality,
+                 strict: strict,
+-                excludedHosts: excludedHosts
++                excludedHosts: excludedHosts,
++                allowPlatformFallback: platformFallback,
++                exactQuality: exactQuality
+             )
+         case .qq:
+             return await qqFallback(
+@@ -1718,7 +1739,8 @@
+                 thirdPartyQuality: quality,
+                 enableUnblock: true,
+                 strict: strict,
+-                excludedHosts: excludedHosts
++                excludedHosts: excludedHosts,
++                exactQuality: exactQuality
+             ).1
+         case .kugou:
+             let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
+@@ -1730,7 +1752,9 @@
+                 songSource: .kugou,
+                 kugouID: kugouID,
+                 quality: quality,
+-                excludedHosts: excludedHosts
++                excludedHosts: excludedHosts,
++                allowPlatformFallback: platformFallback,
++                exactQuality: exactQuality
+             )
+         case .kuwo, .migu, .qishui:
+             return await UnblockService.resolve(
+@@ -1740,9 +1764,130 @@
+                 songSource: song.source,
+                 quality: quality,
+                 strict: strict,
+-                excludedHosts: excludedHosts
++                excludedHosts: excludedHosts,
++                allowPlatformFallback: platformFallback,
++                exactQuality: exactQuality
+             )
+         }
++    }
++
++    /// 严格音质降级链的单次命中结果。
++    private struct LadderAttempt {
++        let urlString: String?
++        let thirdParty: UnblockService.Resolved?
++        let qqOfficialBR: String?
++        let attemptedQQOfficialBRs: [String]
++        let qualityLabel: String
++    }
++
++    /// 降级链切平台时的尝试顺序：先用用户在「平台显示」里拖出来的顺序，其余平台补在后面，排除当前平台。
++    private func platformSwitchOrder(excluding current: SongSource) -> [SongSource] {
++        var result: [SongSource] = []
++        for provider in PlatformPreferenceStore.shared.orderedSearchProviders {
++            let source: SongSource
++            switch provider {
++            case .netease: source = .netease
++            case .qq: source = .qq
++            case .kugou: source = .kugou
++            case .kuwo: source = .kuwo
++            case .migu: source = .migu
++            case .qishui: source = .qishui
++            }
++            if source != current, !result.contains(source) {
++                result.append(source)
++            }
++        }
++        for source in SongSource.allCases where source != current && !result.contains(source) {
++            result.append(source)
++        }
++        return result
++    }
++
++    /// QQ 官方 BR 对应的实际音质文案。
++    static func qqBRQualityLabel(_ br: String?) -> String {
++        switch br?.uppercased() {
++        case "F000": return ThirdPartyAudioQuality.flac.displayName
++        case "M800": return ThirdPartyAudioQuality.kb320.displayName
++        case "M500", "C400": return ThirdPartyAudioQuality.kb128.displayName
++        default: return ""
++        }
++    }
++
++    /// 按指定官方音质严格解析官方地址（不在内部静默降档，降档由调用方的统一降级链控制）。
++    private func resolveOfficialAtQuality(song: Song, quality: SonicoveAudioQuality) async -> LadderAttempt? {
++        switch song.source {
++        case .netease:
++            let infos = try? await NetEaseAPI.shared.songURLInfo(ids: [song.id], level: quality.level)
++            guard let info = infos?[song.id],
++                  let url = info.url, !url.isEmpty,
++                  info.freeTrial != true else { return nil }
++            return LadderAttempt(
++                urlString: url,
++                thirdParty: nil,
++                qqOfficialBR: nil,
++                attemptedQQOfficialBRs: [],
++                qualityLabel: quality.displayName
++            )
++        case .qq:
++            guard let mid = song.qqMid, !mid.isEmpty else { return nil }
++            let officialResult = try? await QQMusicAPI.shared.songURLResult(
++                songmid: mid,
++                mediaMid: song.qqMediaMid,
++                quality: quality,
++                exactBR: true
++            )
++            guard let officialResult, let url = officialResult.url, !url.isEmpty else { return nil }
++            return LadderAttempt(
++                urlString: url,
++                thirdParty: nil,
++                qqOfficialBR: officialResult.br,
++                attemptedQQOfficialBRs: officialResult.attemptedBRs,
++                qualityLabel: quality.displayName
++            )
++        case .kugou:
++            let rawURL = try? await KugouMusicAPI.shared.songURL(song: song, quality: quality, exactQuality: true)
++            guard let url = rawURL, !url.isEmpty else { return nil }
++            return LadderAttempt(
++                urlString: url,
++                thirdParty: nil,
++                qqOfficialBR: nil,
++                attemptedQQOfficialBRs: [],
++                qualityLabel: quality.displayName
++            )
++        case .kuwo, .migu, .qishui:
++            return nil
++        }
++    }
++
++    /// 按指定第三方音质严格解析第三方音源（不内部降档、不跨平台，统一由降级链控制）。
++    private func resolveThirdPartyAtQuality(
++        song: Song,
++        quality: ThirdPartyAudioQuality,
++        strict: Bool
++    ) async -> LadderAttempt? {
++        guard let resolved = await resolveThirdParty(
++            song: song,
++            quality: quality,
++            strict: strict,
++            exactQuality: true
++        ) else { return nil }
++        return LadderAttempt(
++            urlString: nil,
++            thirdParty: resolved,
++            qqOfficialBR: nil,
++            attemptedQQOfficialBRs: [],
++            qualityLabel: resolved.quality.displayName
++        )
++    }
++
++    /// 降级链命中其它平台的同名歌曲时，替换队列里的当前曲目，保证歌名/歌词/操作一致。
++    private func applyLadderSongSwitch(from original: Song, to target: Song) {
++        guard target.identityKey != original.identityKey else { return }
++        if queue.indices.contains(currentIndex) {
++            queue[currentIndex] = target
++        }
++        crossPlatformFallbackTriedSources.insert(target.source.rawValue)
++        ToastCenter.shared.show("当前平台该音质不可用，已切换到\(platformName(for: target.source))", duration: 2.5)
+     }
+ 
+ 
+@@ -2423,10 +2568,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -218,7 +970,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2480,20 @@
+@@ -2473,6 +2620,20 @@
          publishNowPlayingInfo()
      }
  
@@ -239,7 +991,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2505,9 @@
+@@ -2484,6 +2645,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -249,7 +1001,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2527,7 @@
+@@ -2503,6 +2667,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -385,3 +1137,171 @@ diff --git a/Sonicove/ProfileView.swift b/Sonicove/ProfileView.swift
                  DisclosureGroup(isExpanded: $appearanceDetailsExpanded) {
                      VStack(alignment: .leading, spacing: 14) {
                  VStack(alignment: .leading, spacing: 10) {
+diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
+--- a/Sonicove/QQMusicAPI.swift
++++ b/Sonicove/QQMusicAPI.swift
+@@ -846,10 +846,13 @@
+     }
+ 
+     /// 返回 QQ 实际命中的 BR，供播放器在 AVPlayer 真正失败时继续向下切换。
++    /// exactBR = true 时只请求 selectedQuality 对应的那一个档位，不再内部降档，
++    /// 由播放器的统一降级链控制降档顺序。
+     func songURLResult(
+         songmid: String,
+         mediaMid: String? = nil,
+-        quality: SonicoveAudioQuality = .current
++        quality: SonicoveAudioQuality = .current,
++        exactBR: Bool = false
+     ) async throws -> SongURLResult? {
+         let qqAuth = QQMusicAuth.shared
+         let uin = qqAuth.isLoggedIn ? qqAuth.uin : "0"
+@@ -857,7 +860,7 @@
+         let guid = Self.deviceGuid
+         let resolvedMediaMid = await resolveMediaMid(songmid: songmid, provided: mediaMid, qqAuth: qqAuth)
+         let preferredBR = Self.qqBR(for: quality)
+-        let fallbackBRs = [preferredBR, "F000", "M800", "M500", "C400"]
++        let fallbackBRs = exactBR ? [preferredBR] : [preferredBR, "F000", "M800", "M500", "C400"]
+         var seenBRs = Set<String>()
+         var attemptedBRs: [String] = []
+         for br in fallbackBRs where seenBRs.insert(br).inserted {
+diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
+--- a/Sonicove/RecordPlayerView.swift
++++ b/Sonicove/RecordPlayerView.swift
+@@ -267,7 +267,7 @@
+                 .font(SonicoveFont.appFont(11))
+                 .foregroundStyle(.white.opacity(0.5))
+             HStack(spacing: 8) {
+-                metadataButton(title: "音质：\(SonicoveAudioQuality(rawValue: playbackQualityRaw)?.displayName ?? SonicoveAudioQuality.hires.displayName)", icon: "waveform") {
++                metadataButton(title: "音质：\(displayQualityLabel)", icon: "waveform") {
+                     showQualityPicker = true
+                 }
+                 metadataButton(title: "评论", icon: "text.bubble", action: onComments)
+@@ -286,6 +286,13 @@
+                 .background(.white.opacity(0.12), in: Capsule())
+         }
+         .buttonStyle(RecordModePressButtonStyle())
++    }
++
++    /// 优先显示当前实际播放的音质（解析命中后回写），未解析完成时回退到设置里选定的音质。
++    private var displayQualityLabel: String {
++        let active = player.activeQualityLabel
++        if !active.isEmpty { return active }
++        return SonicoveAudioQuality(rawValue: playbackQualityRaw)?.displayName ?? SonicoveAudioQuality.hires.displayName
+     }
+ 
+     private var sourceName: String {
+diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
+--- a/Sonicove/UnblockService.swift
++++ b/Sonicove/UnblockService.swift
+@@ -57,7 +57,8 @@
+         quality: ThirdPartyAudioQuality = NetworkAudioQuality.thirdPartyPreferred,
+         strict: Bool = false,
+         excludedHosts: Set<String> = [],
+-        allowPlatformFallback: Bool? = nil
++        allowPlatformFallback: Bool? = nil,
++        exactQuality: Bool = false
+     ) async -> Resolved? {
+         let hasSongIdentity = !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+             || !artists.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+@@ -104,7 +105,8 @@
+                 qqMediaMid: qqMediaMid,
+                 kugouID: kugouID,
+                 quality: quality,
+-                excludedHosts: excludedHosts
++                excludedHosts: excludedHosts,
++                exactQuality: exactQuality
+             )
+             if let resolved {
+                 storeResolution(resolved, for: cacheKey)
+@@ -249,7 +251,8 @@
+         qqMediaMid: String?,
+         kugouID: String?,
+         quality: ThirdPartyAudioQuality,
+-        excludedHosts: Set<String>
++        excludedHosts: Set<String>,
++        exactQuality: Bool = false
+     ) async -> Resolved? {
+         guard !sources.isEmpty else { return nil }
+ 
+@@ -272,7 +275,8 @@
+                             qqMediaMid: qqMediaMid,
+                             kugouID: kugouID,
+                             preferredQuality: quality,
+-                            excludedHosts: excludedHosts
++                            excludedHosts: excludedHosts,
++                            exactQuality: exactQuality
+                         )
+                     }
+                     return await presetSourceRequest(
+@@ -285,7 +289,8 @@
+                         qqMediaMid: qqMediaMid,
+                         kugouID: kugouID,
+                         preferredQuality: quality,
+-                        excludedHosts: excludedHosts
++                        excludedHosts: excludedHosts,
++                        exactQuality: exactQuality
+                     )
+                 }
+             }
+@@ -328,7 +333,8 @@
+         qqMediaMid: String?,
+         kugouID: String?,
+         preferredQuality: ThirdPartyAudioQuality,
+-        excludedHosts: Set<String>
++        excludedHosts: Set<String>,
++        exactQuality: Bool = false
+     ) async -> Resolved? {
+         guard !source.template.isEmpty else { return nil }
+         let expectedProvider = providerCode(for: songSource)
+@@ -356,6 +362,9 @@
+         if requiresAPIKey && apiKeys.isEmpty {
+             return nil
+         }
++        let qualityCandidatesList = exactQuality
++            ? [preferredQuality.rawValue]
++            : qualityCandidates(for: source, songSource: songSource, preferredQuality: preferredQuality)
+         for songID in songIDs {
+             var baseURLString = source.template
+             let idValues: [String: String] = [
+@@ -376,7 +385,7 @@
+                 .trimmingCharacters(in: .whitespacesAndNewlines)
+             baseURLString = baseURLString.replacingOccurrences(of: "{keyword}", with: urlEncoded(keyword))
+             baseURLString = baseURLString.replacingOccurrences(of: "{artist}", with: urlEncoded(artists))
+-            for quality in qualityCandidates(for: source, songSource: songSource, preferredQuality: preferredQuality) {
++            for quality in qualityCandidatesList {
+                 let urlString = replacingQualityPlaceholders(in: baseURLString, with: quality)
+                 if !apiKeys.isEmpty {
+                     for (originalIndex, apiKey) in apiKeys {
+@@ -422,7 +431,8 @@
+         qqMediaMid: String?,
+         kugouID: String?,
+         preferredQuality: ThirdPartyAudioQuality,
+-        excludedHosts: Set<String>
++        excludedHosts: Set<String>,
++        exactQuality: Bool = false
+     ) async -> Resolved? {
+         guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else { return nil }
+         let songIDs: [String]
+@@ -449,7 +459,9 @@
+             return nil
+         }
+ 
+-        let qualities = qualityCandidates(for: source, songSource: songSource, preferredQuality: preferredQuality)
++        let qualities = exactQuality
++            ? [preferredQuality.rawValue]
++            : qualityCandidates(for: source, songSource: songSource, preferredQuality: preferredQuality)
+         for songID in songIDs {
+             for quality in qualities {
+                 if let resolved = await LXScriptSourceRunner.shared.resolve(
+diff --git a/project.yml b/project.yml
+--- a/project.yml
++++ b/project.yml
+@@ -34,7 +34,7 @@
+     info:
+       path: Sonicove/Info.plist
+       properties:
+-        CFBundleDisplayName: Sonicove
++        CFBundleDisplayName: 音乐
+         LSRequiresIPhoneOS: true
+         CFBundleShortVersionString: $(MARKETING_VERSION)
+         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
