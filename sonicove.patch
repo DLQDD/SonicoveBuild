@@ -1151,7 +1151,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          if normalized["singername"] == nil,
             let authors = raw["authors"] as? [[String: Any]] {
              let names = authors.compactMap { author -> String? in
-@@ -2259,16 +2271,24 @@
+@@ -2259,16 +2271,27 @@
              }
              if !names.isEmpty { normalized["singername"] = names.joined(separator: " / ") }
          }
@@ -1176,12 +1176,28 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
 +            audioInfo["duration_high"], audioInfo["duration_super"], audioInfo["duration_flac"],
 +            audioInfo["duration_320"], audioInfo["duration_128"], deprecated["duration"],
 +        ]
-+        normalized["duration"] = durationCandidates.compactMap { $0 }.first
++        normalized["duration"] = durationCandidates.compactMap { value -> Any? in
++            guard let value = value, double(value) > 0 else { return nil }
++            return value
++        }.first
 +        normalized["album_sizable_cover"] = raw["Image"] ?? raw["ImageUrl"] ?? raw["AlbumImg"] ?? raw["album_sizable_cover"] ?? albumInfo["sizable_cover"]
          normalized["pay_type"] = raw["PayType"] ?? raw["Privilege"] ?? raw["pay_type"]
          normalized["feetype"] = raw["FeeType"] ?? raw["feetype"]
          normalized["privilege"] = raw["Privilege"] ?? raw["privilege"]
-@@ -2414,11 +2434,13 @@
+@@ -2326,7 +2349,11 @@
+             string(raw["pic"] ?? raw["img"] ?? raw["image"] ?? raw["cover"] ?? raw["album_sizable_cover"] ?? raw["sizable_cover"] ?? trans["union_cover"])
+                 .replacingOccurrences(of: "{size}", with: "300")
+         )
+-        let durRaw = double(raw["timelength"] ?? raw["time_length"] ?? raw["timelen"] ?? raw["duration"] ?? raw["interval"])
++        let durRaw = [raw["timelength"], raw["time_length"], raw["timelen"], raw["duration"], raw["interval"]]
++            .compactMap { value -> Double? in
++                let d = double(value)
++                return d > 0 ? d : nil
++            }.first ?? 0
+         let seconds = durRaw > 1000 ? durRaw / 1000.0 : durRaw
+         return Song(
+             id: stable,
+@@ -2414,11 +2441,13 @@
      }
  
      private static func qualityHashes(raw: [String: Any], trans: [String: Any]) -> [String: String] {
@@ -1199,7 +1215,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          ]
          var result: [String: String] = [:]
          for (key, value) in values where !value.isEmpty {
-@@ -2427,8 +2449,25 @@
+@@ -2427,8 +2456,25 @@
          return result
      }
  
