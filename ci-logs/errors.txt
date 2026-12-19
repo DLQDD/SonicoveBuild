@@ -1,3 +1,4 @@
-/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlaylistView.swift:175:36: error: cannot find 'QishuiBridge' in scope
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlatformPreferenceStore.swift:180:34: error: contextual type for closure argument list expects 1 argument, which cannot be implicitly ignored
+/Users/runner/work/SonicoveBuild/SonicoveBuild/src/Sonicove/PlatformPreferenceStore.swift:345:49: error: missing argument for parameter #1 in call
 ** BUILD FAILED **
 The following build commands failed:
