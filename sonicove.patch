@@ -962,7 +962,217 @@ diff --git a/Sonicove/DiscoverView.swift b/Sonicove/DiscoverView.swift
 diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
 --- a/Sonicove/DownloadManager.swift
 +++ b/Sonicove/DownloadManager.swift
-@@ -875,7 +875,7 @@
+@@ -203,8 +203,16 @@
+             throw SongDownloadError.invalidAudio
+         }
+ 
++        // 按文件头判定真实格式，文件名与显示都用实际格式，不再一律写死 .m4a。
++        let contentType = (response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type")
++        let sniffed = AudioFileFormat.sniff(tempURL)
++        let ext = AudioFileFormat.fileExtension(
++            sniffed: sniffed,
++            urlString: response.url?.absoluteString ?? source.url.absoluteString,
++            contentType: contentType
++        )
+         let directory = DownloadStore.shared.directory()
+-        let fileName = DownloadStore.fileName(for: song, sourceName: source.sourceName)
++        let fileName = DownloadStore.fileName(for: song, fileExtension: ext)
+         let destination = directory.appendingPathComponent(fileName)
+         try? FileManager.default.removeItem(at: destination)
+         try FileManager.default.moveItem(at: tempURL, to: destination)
+@@ -226,6 +234,66 @@
+             return sonicoveLocalized("下载失败（HTTP \(code)）", "Download failed (HTTP \(code))")
+         case .invalidAudio:
+             return sonicoveLocalized("返回内容不是有效音频", "Response is not valid audio")
++        }
++    }
++}
++
++// MARK: - 实际音频格式
++
++/// 下载回来的文件的真实格式（按文件头判定，而不是按接口/后缀想当然）。
++enum AudioFileFormat {
++    /// 依据文件头魔数判格式；无法判定时返回 nil。
++    static func sniff(_ url: URL) -> String? {
++        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
++        defer { try? handle.close() }
++        guard let head = try? handle.read(upToCount: 16), head.count >= 4 else { return nil }
++        return sniff(head)
++    }
++
++    static func sniff(_ data: Data) -> String? {
++        let bytes = [UInt8](data.prefix(16))
++        guard bytes.count >= 4 else { return nil }
++        func ascii(_ range: Range<Int>) -> String {
++            String(bytes: bytes[range], encoding: .ascii) ?? ""
++        }
++        if ascii(0..<4) == "fLaC" { return "flac" }
++        if ascii(0..<4) == "OggS" { return "ogg" }
++        if ascii(0..<4) == "RIFF" { return "wav" }
++        if ascii(0..<4) == "MAC " { return "ape" }
++        if ascii(0..<3) == "ID3" { return "mp3" }
++        if bytes[0] == 0xFF, bytes[1] & 0xE0 == 0xE0 { return "mp3" }
++        if bytes.count >= 8, ascii(4..<8) == "ftyp" { return "m4a" }
++        if ascii(0..<4) == "ADIF" { return "aac" }
++        return nil
++    }
++
++    /// 文件最终扩展名：优先魔数，其次 URL 后缀 / Content-Type，最后兜底 m4a。
++    static func fileExtension(sniffed: String?, urlString: String?, contentType: String?) -> String {
++        if let sniffed, !sniffed.isEmpty { return sniffed }
++        let ext = (urlString.flatMap { URL(string: $0)?.pathExtension } ?? "").lowercased()
++        let known: Set<String> = ["mp3", "flac", "m4a", "aac", "ogg", "wav", "ape"]
++        if known.contains(ext) { return ext }
++        let type = (contentType ?? "").lowercased()
++        if type.contains("flac") { return "flac" }
++        if type.contains("mpeg") { return "mp3" }
++        if type.contains("mp4") || type.contains("m4a") { return "m4a" }
++        if type.contains("aac") { return "aac" }
++        if type.contains("ogg") { return "ogg" }
++        if type.contains("wav") { return "wav" }
++        return "m4a"
++    }
++
++    /// 列表里显示的实际音质 / 格式文案。
++    static func label(forExtension ext: String) -> String {
++        switch ext.lowercased() {
++        case "flac": return sonicoveLocalized("FLAC 无损", "FLAC")
++        case "mp3": return "MP3"
++        case "m4a": return sonicoveLocalized("M4A (AAC)", "M4A (AAC)")
++        case "aac": return "AAC"
++        case "ogg": return "OGG"
++        case "wav": return "WAV"
++        case "ape": return "APE"
++        default: return ext.isEmpty ? sonicoveLocalized("未知格式", "Unknown") : ext.uppercased()
+         }
+     }
+ }
+@@ -283,13 +351,40 @@
+         return dir
+     }
+ 
+-    static func fileName(for song: Song, sourceName: String?) -> String {
+-        let safe = song.name
+-            .replacingOccurrences(of: "/", with: "_")
+-            .replacingOccurrences(of: ":", with: "_")
+-        let artist = song.artists.replacingOccurrences(of: "/", with: "_")
+-        let suffix = sourceName.map { "_\($0)" } ?? ""
+-        return "\(safe) - \(artist)\(suffix)-\(song.id).m4a"
++    /// 下载文件名：只保留「歌名 - 歌手」，扩展名用文件的真实格式。
++    static func fileName(for song: Song, fileExtension ext: String) -> String {
++        fileName(forName: song.name, artists: song.artists, fileExtension: ext)
++    }
++
++    static func fileName(forName name: String, artists: String, fileExtension ext: String) -> String {
++        func cleanPart(_ text: String) -> String {
++            text.replacingOccurrences(of: "/", with: "_")
++                .replacingOccurrences(of: ":", with: "_")
++                .replacingOccurrences(of: "\\", with: "_")
++                .replacingOccurrences(of: "\n", with: " ")
++                .trimmingCharacters(in: .whitespacesAndNewlines)
++        }
++        let title = cleanPart(name)
++        let artist = cleanPart(artists)
++        let base = artist.isEmpty ? title : "\(title) - \(artist)"
++        let final = base.isEmpty ? sonicoveLocalized("未知歌曲", "Unknown") : base
++        let cleanExt = ext.isEmpty ? "m4a" : ext.lowercased()
++        return "\(final).\(cleanExt)"
++    }
++
++    /// 同名文件已存在（不同歌手的同名歌、或重复下载）时自动加序号。
++    private static func uniqueURL(for name: String, in directory: URL, ignoring current: URL?) -> URL {
++        let candidate = directory.appendingPathComponent(name)
++        if let current, candidate == current { return candidate }
++        if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
++        let ext = (name as NSString).pathExtension
++        let base = (name as NSString).deletingPathExtension
++        for index in 2...99 {
++            let next = directory.appendingPathComponent("\(base) (\(index)).\(ext)")
++            if let current, next == current { return next }
++            if !FileManager.default.fileExists(atPath: next.path) { return next }
++        }
++        return candidate
+     }
+ 
+     func add(record: DownloadRecord) {
+@@ -312,13 +407,14 @@
+             return false
+         }
+         let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int) ?? 0
++        let ext = AudioFileFormat.sniff(destination) ?? url.pathExtension
+         add(record: DownloadRecord(
+             identityKey: "local-\(name)-\(size)",
+             name: (name as NSString).deletingPathExtension,
+             artists: sonicoveLocalized("本地文件", "Local file"),
+             album: "",
+             fileName: name,
+-            quality: sonicoveLocalized("本地", "Local"),
++            quality: AudioFileFormat.label(forExtension: ext),
+             bytes: size,
+             createdAt: Date()
+         ))
+@@ -346,6 +442,51 @@
+         guard let data = defaults.data(forKey: key),
+               let saved = try? JSONDecoder().decode([DownloadRecord].self, from: data) else { return }
+         records = saved
++        migrateLegacyRecords()
++    }
++
++    /// 旧版本下载的文件名带着「_音源-歌曲ID」后缀、扩展名一律 .m4a、音质显示的是请求档位而不是真实格式。
++    /// 启动时按文件真实内容修正：改成「歌名 - 歌手.<真实扩展名>」，并把音质文案换成实际格式。
++    private func migrateLegacyRecords() {
++        guard !records.isEmpty else { return }
++        let dir = directory()
++        var changed = false
++        var updated: [DownloadRecord] = []
++        for record in records {
++            let url = dir.appendingPathComponent(record.fileName)
++            var fileName = record.fileName
++            var quality = record.quality
++            if FileManager.default.fileExists(atPath: url.path) {
++                let ext = AudioFileFormat.sniff(url) ?? url.pathExtension.lowercased()
++                let expected = Self.fileName(forName: record.name, artists: record.artists, fileExtension: ext)
++                if expected != record.fileName {
++                    let destination = Self.uniqueURL(for: expected, in: dir, ignoring: url)
++                    if destination == url {
++                        // 已是目标名，无需改名
++                    } else if (try? FileManager.default.moveItem(at: url, to: destination)) != nil {
++                        fileName = destination.lastPathComponent
++                        changed = true
++                    }
++                }
++                let actualLabel = AudioFileFormat.label(forExtension: (fileName as NSString).pathExtension.isEmpty ? ext : (fileName as NSString).pathExtension)
++                if actualLabel != quality {
++                    quality = actualLabel
++                    changed = true
++                }
++            }
++            updated.append(DownloadRecord(
++                identityKey: record.identityKey,
++                name: record.name,
++                artists: record.artists,
++                album: record.album,
++                fileName: fileName,
++                quality: quality,
++                bytes: record.bytes,
++                createdAt: record.createdAt
++            ))
++        }
++        records = updated
++        if changed { save() }
+     }
+ }
+ 
+@@ -446,7 +587,7 @@
+                         artists: song.artists,
+                         album: song.album,
+                         fileName: url.lastPathComponent,
+-                        quality: quality.title,
++                        quality: AudioFileFormat.label(forExtension: url.pathExtension),
+                         bytes: size,
+                         createdAt: Date()
+                     ))
+@@ -875,7 +1016,7 @@
              Button(sonicoveLocalized("取消", "Cancel"), role: .cancel) {}
          } message: {
              Text(sonicoveLocalized(
@@ -1141,7 +1351,61 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          }
          let vipTypeText = vipTypes.map(String.init).joined(separator: "/")
          SonicoveLogger.shared.log("酷狗播放地址为空：hash候选=\(hashes.count) vipType=\(vipTypeText) 已登录=\(auth.isLoggedIn ? "是" : "否") token=\(auth.token.isEmpty ? "无" : "有") dfid=\(auth.dfid.isEmpty ? "无" : "有") status=\(lastStatus) code=\(lastCode)", level: .debug)
-@@ -2251,6 +2260,9 @@
+@@ -1746,7 +1755,16 @@
+         let isKRC = integer(first["krctype"]) == 1 && integer(first["contenttype"]) != 1
+         let raw = await download(isKRC ? "krc" : "lrc")
+         if isKRC, let raw, let decoded = Self.decodeKRC(raw) {
+-            return LyricPayload(lrc: decoded.lrc, krc: decoded.krc)
++            // KRC 的文字行是 [开始毫秒,时长]<词偏移,词时长,0>字 格式，普通 LRC 解析器读不了。
++            // 迷你播放条 / 锁屏歌词这类只认标准 LRC 的地方靠 payload.lrc，所以这里再取一份标准 LRC，
++            // 取不到就本地把 KRC 转成标准 LRC，避免“有歌词却显示不出来”。
++            var lrcText = ""
++            if let lrcData = await download("lrc"),
++               let text = String(data: lrcData, encoding: .utf8), !text.isEmpty {
++                lrcText = text
++            }
++            if lrcText.isEmpty { lrcText = Self.krcToLRC(decoded.krc ?? decoded.lrc) }
++            return LyricPayload(lrc: lrcText.isEmpty ? decoded.lrc : lrcText, krc: decoded.krc)
+         }
+         if isKRC, let lrcData = await download("lrc"),
+            let lrc = String(data: lrcData, encoding: .utf8), !lrc.isEmpty {
+@@ -1754,6 +1772,35 @@
+         }
+         let lrc = raw.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+         return LyricPayload(lrc: lrc, krc: nil)
++    }
++
++    /// 把 KRC 文本转成标准 LRC（[mm:ss.xx]歌词），供只认 [mm:ss] 时间戳的视图使用。
++    private static func krcToLRC(_ krc: String) -> String {
++        guard let linePattern = try? NSRegularExpression(pattern: #"^\[(\d+),(\d+)\]"#),
++              let markerPattern = try? NSRegularExpression(pattern: #"<\d+,\d+(?:,\d+)?>"#) else { return "" }
++        var output: [String] = []
++        for rawLine in krc.components(separatedBy: .newlines) {
++            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !line.isEmpty else { continue }
++            let ns = NSRange(line.startIndex..., in: line)
++            guard let match = linePattern.firstMatch(in: line, range: ns),
++                  let startRange = Range(match.range(at: 1), in: line),
++                  let startMS = Double(line[startRange]) else { continue }
++            let withoutMarkers = markerPattern.stringByReplacingMatches(
++                in: line,
++                options: [],
++                range: ns,
++                withTemplate: ""
++            )
++            let text = withoutMarkers
++                .replacingOccurrences(of: #"^\[\d+,\d+\]"#, with: "", options: .regularExpression)
++                .trimmingCharacters(in: .whitespacesAndNewlines)
++            guard !text.isEmpty else { continue }
++            let seconds = startMS / 1000.0
++            let minutes = Int(seconds) / 60
++            output.append(String(format: "[%02d:%05.2f]%@", minutes, seconds - Double(minutes * 60), text))
++        }
++        return output.joined(separator: "\n")
+     }
+ 
+     private static func decodeKRC(_ data: Data) -> (lrc: String, krc: String?)? {
+@@ -2251,6 +2298,9 @@
  
      private static func mapCompleteTrack(_ raw: [String: Any]) -> Song? {
          var normalized = raw
@@ -1151,7 +1415,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          if normalized["singername"] == nil,
             let authors = raw["authors"] as? [[String: Any]] {
              let names = authors.compactMap { author -> String? in
-@@ -2259,16 +2271,27 @@
+@@ -2259,16 +2309,27 @@
              }
              if !names.isEmpty { normalized["singername"] = names.joined(separator: " / ") }
          }
@@ -1184,7 +1448,7 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          normalized["pay_type"] = raw["PayType"] ?? raw["Privilege"] ?? raw["pay_type"]
          normalized["feetype"] = raw["FeeType"] ?? raw["feetype"]
          normalized["privilege"] = raw["Privilege"] ?? raw["privilege"]
-@@ -2326,7 +2349,11 @@
+@@ -2326,7 +2387,11 @@
              string(raw["pic"] ?? raw["img"] ?? raw["image"] ?? raw["cover"] ?? raw["album_sizable_cover"] ?? raw["sizable_cover"] ?? trans["union_cover"])
                  .replacingOccurrences(of: "{size}", with: "300")
          )
@@ -1197,25 +1461,55 @@ diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
          let seconds = durRaw > 1000 ? durRaw / 1000.0 : durRaw
          return Song(
              id: stable,
-@@ -2414,11 +2441,13 @@
+@@ -2414,11 +2479,43 @@
      }
  
      private static func qualityHashes(raw: [String: Any], trans: [String: Any]) -> [String: String] {
 +        let audioInfo = raw["audio_info"] as? [String: Any] ?? raw["audioInfo"] as? [String: Any] ?? [:]
 +        let deprecated = raw["deprecated"] as? [String: Any] ?? [:]
++        // 新版歌单接口把各档位 hash 放在 relate_goods（实测 level 2=128k、4=320k、5=无损、6=Hi-Res）。
++        // 以前完全不读，所有档位都退到同一个 128k hash，选高音质时官方接口必然解析失败。
++        var relateStandard: String?
++        var relateExhigh: String?
++        var relateLossless: String?
++        var relateHires: String?
++        if let goods = raw["relate_goods"] as? [[String: Any]] {
++            for item in goods {
++                let hash = string(item["hash"])
++                guard !hash.isEmpty else { continue }
++                let level = int(item["level"])
++                let bitrate = int(item["bitrate"])
++                switch level {
++                case 2: if relateStandard == nil { relateStandard = hash }
++                case 4: if relateExhigh == nil { relateExhigh = hash }
++                case 5: if relateLossless == nil { relateLossless = hash }
++                case 6: if relateHires == nil { relateHires = hash }
++                default:
++                    if bitrate >= 1000 {
++                        if relateHires == nil { relateHires = hash }
++                    } else if bitrate >= 600 {
++                        if relateLossless == nil { relateLossless = hash }
++                    } else if bitrate >= 200 {
++                        if relateExhigh == nil { relateExhigh = hash }
++                    } else if relateStandard == nil {
++                        relateStandard = hash
++                    }
++                }
++            }
++        }
          let values: [(String, String)] = [
 -            ("standard", string(raw["128hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"] ?? trans["ogg_128_hash"])),
 -            ("exhigh", string(raw["320hash"] ?? raw["HQFileHash"] ?? trans["ogg_320_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
 -            ("lossless", string(raw["sqhash"] ?? raw["SQFileHash"] ?? raw["flac_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
 -            ("hires", string(raw["hrhash"] ?? raw["high_hash"] ?? raw["sqhash"] ?? raw["SQFileHash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
-+            ("standard", string(raw["128hash"] ?? audioInfo["hash_128"] ?? deprecated["hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"] ?? trans["ogg_128_hash"])),
-+            ("exhigh", string(raw["320hash"] ?? audioInfo["hash_320"] ?? raw["HQFileHash"] ?? trans["ogg_320_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
-+            ("lossless", string(raw["sqhash"] ?? audioInfo["hash_flac"] ?? raw["SQFileHash"] ?? raw["flac_hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
-+            ("hires", string(raw["hrhash"] ?? audioInfo["hash_high"] ?? audioInfo["hash_super"] ?? raw["high_hash"] ?? raw["sqhash"] ?? raw["SQFileHash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"])),
++            ("standard", string(raw["128hash"] ?? relateStandard ?? audioInfo["hash_128"] ?? deprecated["hash"] ?? raw["hash"] ?? raw["Hash"] ?? raw["file_hash"] ?? raw["FileHash"] ?? trans["ogg_128_hash"])),
++            ("exhigh", string(raw["320hash"] ?? relateExhigh ?? audioInfo["hash_320"] ?? raw["HQFileHash"] ?? trans["ogg_320_hash"])),
++            ("lossless", string(raw["sqhash"] ?? relateLossless ?? audioInfo["hash_flac"] ?? raw["SQFileHash"] ?? raw["flac_hash"])),
++            ("hires", string(raw["hrhash"] ?? relateHires ?? audioInfo["hash_high"] ?? audioInfo["hash_super"] ?? raw["high_hash"])),
          ]
          var result: [String: String] = [:]
          for (key, value) in values where !value.isEmpty {
-@@ -2427,8 +2456,25 @@
+@@ -2427,8 +2524,25 @@
          return result
      }
  
@@ -1500,6 +1794,20 @@ diff --git a/Sonicove/LoginView.swift b/Sonicove/LoginView.swift
                      .font(SonicoveFont.appFont(34, .bold))
                      .foregroundStyle(Color.sonicoveLabel)
                  Text("登录网易云音乐，同步你的歌单")
+diff --git a/Sonicove/MiniPlayerView.swift b/Sonicove/MiniPlayerView.swift
+--- a/Sonicove/MiniPlayerView.swift
++++ b/Sonicove/MiniPlayerView.swift
+@@ -175,6 +175,10 @@
+             raw = await KugouMusicAPI.shared.lyric(hash: hash, duration: song.duration)
+         } else if song.source == .qq, let mid = song.qqMid {
+             raw = try? await QQMusicAPI.shared.lyric(songmid: mid)
++        } else if song.source == .kuwo || song.source == .migu {
++            raw = try? await AdditionalCatalogSearchAPI.lyric(for: song)
++        } else if song.source == .qishui, let track = song.qishuiTrackID, !track.isEmpty {
++            raw = try? await QishuiService.lyric(trackID: track)
+         } else if song.source == .netease {
+             raw = try? await NetEaseAPI.shared.lyric(id: song.id)
+         }
 diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
 --- a/Sonicove/Models.swift
 +++ b/Sonicove/Models.swift
@@ -4607,8 +4915,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.3"
-+        CURRENT_PROJECT_VERSION: "3"
++        MARKETING_VERSION: "0.0.4"
++        CURRENT_PROJECT_VERSION: "4"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
