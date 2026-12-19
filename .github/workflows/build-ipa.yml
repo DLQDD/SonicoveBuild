@@ -24,6 +24,9 @@ jobs:
           if [ -f ../appicon-1024.png ]; then
             cp ../appicon-1024.png Sonicove/Assets.xcassets/AppIcon.appiconset/AppIcon.png
             echo "app icon replaced"
+            # 引导页（欢迎页）里的 logo 也跟着换成新图标，不要再显示旧的卡通 logo
+            cp ../appicon-1024.png Sonicove/Assets.xcassets/OnboardingLogo.imageset/icon.png
+            echo "onboarding logo replaced"
           else
             echo "warning: appicon-1024.png not found, keep upstream icon"
           fi
