@@ -1939,13 +1939,13 @@ diff --git a/Sonicove/MiniPlayerView.swift b/Sonicove/MiniPlayerView.swift
 +            VStack(alignment: .leading, spacing: presentation.isInline ? 2 : 2) {
                  Text(player.currentSong?.name ?? "")
 -                    .font(.system(size: presentation.isInline ? 10 : 13, weight: .semibold))
-+                    .font(.system(size: presentation.isInline ? 10 : 14, weight: .semibold))
++                    .font(.system(size: presentation.isInline ? 11 : 15, weight: .semibold))
                      .foregroundStyle(.primary)
                      .lineLimit(1)
  
                  Text(currentLyricLine?.text ?? player.currentSong?.artists ?? "")
 -                    .font(.system(size: presentation.isInline ? 8 : 10))
-+                    .font(.system(size: presentation.isInline ? 9 : 12, weight: .medium))
++                    .font(.system(size: presentation.isInline ? 10.5 : 13.5, weight: .medium))
                      .foregroundStyle(.secondary)
                      .lineLimit(1)
                      .truncationMode(.tail)
@@ -2100,7 +2100,7 @@ diff --git a/Sonicove/OnboardingView.swift b/Sonicove/OnboardingView.swift
 diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenceStore.swift
 --- a/Sonicove/PlatformPreferenceStore.swift
 +++ b/Sonicove/PlatformPreferenceStore.swift
-@@ -142,52 +142,176 @@
+@@ -142,52 +142,207 @@
      }
  }
  
@@ -2123,6 +2123,8 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
      @ObservedObject private var store = PlatformPreferenceStore.shared
 +    @State private var draggingRaw: String?
 +    @State private var dragOffset: CGFloat = 0
++    /// 上一次手势的 translation：用来算增量，才能做到「拖过半行就地交换」而不靠松手。
++    @State private var dragTranslation: CGFloat = 0
 +    @State private var rowHeight: CGFloat = 56
 +
 +    private let rowSpacing: CGFloat = 10
@@ -2175,9 +2177,10 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 +                    dragOffset: draggingRaw == provider.rawValue ? dragOffset : 0,
 +                    onToggle: { toggle(provider) },
 +                    onDragChanged: { translation in handleDragChanged(provider, translation: translation) },
-+                    onDragEnded: { translation in handleDragEnded(provider, translation: translation) }
++                    onDragEnded: { handleDragEnded(provider) }
 +                )
 +                .background(PlatformPickerRowHeightReader())
++                .zIndex(draggingRaw == provider.rawValue ? 1 : 0)
 +            }
 +        }
 +        .onPreferenceChange(PlatformPickerRowHeightKey.self) { height in
@@ -2193,20 +2196,47 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 +    private func handleDragChanged(_ provider: SearchProvider, translation: CGFloat) {
 +        if draggingRaw != provider.rawValue {
 +            draggingRaw = provider.rawValue
++            dragOffset = 0
++            dragTranslation = 0
 +            SonicoveHaptics.select()
 +        }
-+        dragOffset = translation
++        // 用手指位移的增量驱动，视觉上紧跟手指。
++        let delta = translation - dragTranslation
++        dragTranslation = translation
++        dragOffset += delta
++
++        // 拖过半行就立刻和相邻行换位（不用松手），换位后把 offset 潬回去，
++        // 让这一行始终停在手指下面。
++        let step = rowHeight + rowSpacing
++        guard step > 0 else { return }
++        let threshold = step * 0.4
++        let order = store.orderedSearchProviders
++        guard let from = order.firstIndex(of: provider) else { return }
++        if dragOffset > threshold, from < order.count - 1 {
++            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
++                store.moveProviders(from: IndexSet(integer: from), to: from + 2)
++            }
++            dragOffset -= step
++            SonicoveHaptics.select()
++        } else if dragOffset < -threshold, from > 0 {
++            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
++                store.moveProviders(from: IndexSet(integer: from), to: from - 1)
++            }
++            dragOffset += step
++            SonicoveHaptics.select()
++        }
 +    }
 +
-+    private func handleDragEnded(_ provider: SearchProvider, translation: CGFloat) {
++    private func handleDragEnded(_ provider: SearchProvider) {
++        // 松手时如果还剩半行没落位，就把它归位，避免停在两行中间。
++        let step = rowHeight + rowSpacing
 +        let order = store.orderedSearchProviders
-+        if let from = order.firstIndex(of: provider) {
-+            let step = rowHeight + rowSpacing
-+            let shift = step > 0 ? Int((translation / step).rounded()) : 0
-+            let target = max(0, min(order.count - 1, from + shift))
-+            if target != from {
-+                let destination = target > from ? target + 1 : target
-+                withAnimation(.easeInOut(duration: 0.18)) {
++        if step > 0, let from = order.firstIndex(of: provider) {
++            let shift = Int((dragOffset / step).rounded())
++            if shift != 0 {
++                let target = max(0, min(order.count - 1, from + shift))
++                if target != from {
++                    let destination = target > from ? target + 1 : target
 +                    store.moveProviders(from: IndexSet(integer: from), to: destination)
                  }
 -                .buttonStyle(.plain)
@@ -2214,9 +2244,10 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
          }
 -    }
 -}
-+        withAnimation(.easeInOut(duration: 0.16)) {
-+            draggingRaw = nil
++        withAnimation(.spring(response: 0.26, dampingFraction: 0.82)) {
 +            dragOffset = 0
++            dragTranslation = 0
++            draggingRaw = nil
 +        }
 +    }
 +}
@@ -2307,14 +2338,14 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 +
 +    private var dragHandle: some View {
 +        Image(systemName: "line.3.horizontal")
-+            .font(.system(size: 16, weight: .semibold))
-+            .foregroundStyle(Color.sonicoveComment.opacity(0.7))
-+            .frame(width: 34, height: 44)
++            .font(.system(size: 17, weight: .semibold))
++            .foregroundStyle(Color.sonicoveComment.opacity(isDragging ? 0.95 : 0.7))
++            .frame(width: 48, height: 52)
 +            .contentShape(Rectangle())
 +            .highPriorityGesture(
-+                DragGesture(minimumDistance: 3)
++                DragGesture(minimumDistance: 2)
 +                    .onChanged { value in onDragChanged(value.translation.height) }
-+                    .onEnded { value in onDragEnded(value.translation.height) }
++                    .onEnded { _ in onDragEnded() }
 +            )
 +    }
 +}
@@ -3535,7 +3566,105 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
  
-@@ -2423,10 +2398,12 @@
+@@ -2109,22 +2084,37 @@
+             interruptionResumeWorkItem?.cancel()
+             interruptionResumeWorkItem = nil
+             interruptionInProgress = true
++            // 进门先把「本来在播」这件事记住：系统可能在发通知前就已经把 AVPlayer 暂停（rate=0），
++            // 这时候光看 timeControlStatus 会误判成「本来就没播」，通话结束后就不会恢复了。
++            let wasActivelyPlaying = isPlaying
++                || player?.timeControlStatus == .playing
++                || (player?.rate ?? 0) != 0
++                || wasPlayingBeforeInterruption
+             rememberAudioPlaybackIntent()
+-            // 混音模式下系统可能只暂停 AVPlayer 而不改变我们的状态；恢复统一交给
+-            // 结束通知和次级音频提示，避免在系统仍占用音频会话时抢先播放。
+-            if !mixesWithOthers {
+-                isPlaying = false
+-                player?.pause()
+-                updateNowPlaying()
+-            } else {
+-                sessionConfigured = false
+-                scheduleAudioRecovery(reason: "mixed audio interruption", delay: 0.2)
+-                refreshNowPlayingOwnership()
+-            }
++            if wasActivelyPlaying {
++                shouldResumeAfterAudioLoss = true
++                wasPlayingBeforeInterruption = true
++            }
++            sessionConfigured = false
++            // 来电 / 其它 App 抢走音频：不管是不是混音模式，先停住、把状态标记成暂停，
++            // 等中断结束（.ended）或次级音频结束后再自动恢复。
++            // （以前混音模式会 0.2s 后就自己抢着恢复，跟通话枪会话，还会把恢复意图提前清掉。）
++            isPlaying = false
++            player?.pause()
++            updateNowPlaying()
++            refreshNowPlayingOwnership()
+         case .ended:
+             sessionConfigured = false
+-            guard interruptionInProgress || shouldResumeAfterAudioLoss else { return }
+-            scheduleAudioRecovery(reason: "系统音频中断结束", delay: 0.18)
++            // 中断参数字：只要没「中断前本来就在播」的意图，就不要自作主张开声。
++            guard shouldResumeAfterAudioLoss || wasPlayingBeforeInterruption || interruptionInProgress else {
++                return
++            }
++            guard shouldResumeAfterAudioLoss || wasPlayingBeforeInterruption else {
++                interruptionInProgress = false
++                audioLossInProgress = false
++                return
++            }
++            scheduleAudioRecovery(reason: "系统音频中断结束", delay: 0.2)
+         @unknown default:
+             break
+         }
+@@ -2300,6 +2290,10 @@
+         let session = AVAudioSession.sharedInstance()
+         if !mixesWithOthers,
+            session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint {
++            guard attempt < 25 else {
++                clearAudioRecoveryIntent()
++                return
++            }
+             scheduleAudioRecovery(
+                 reason: reason,
+                 delay: min(0.8, 0.18 + Double(attempt) * 0.08),
+@@ -2310,6 +2304,10 @@
+ 
+         sessionConfigured = false
+         guard Self.applyAudioMixPreference(mixesWithOthers) else {
++            guard attempt < 25 else {
++                clearAudioRecoveryIntent()
++                return
++            }
+             scheduleAudioRecovery(reason: reason, delay: 0.35, attempt: attempt + 1)
+             return
+         }
+@@ -2336,6 +2334,24 @@
+         wasPlayingBeforeInterruption = false
+         startAudioSessionWatchdogIfNeeded()
+         refreshNowPlayingOwnership()
++        verifyAudioRecovery(reason: reason, attempt: attempt)
++    }
++
++    /// 通话结束后偶发「play 调了但播放器还在 paused / waiting」：
++    /// 0.8 秒后复查一次，没起来就重试；重试两次还不行就用当前进度重建播放器。
++    private func verifyAudioRecovery(reason: String, attempt: Int) {
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
++            guard let self, self.currentSong != nil, self.isPlaying else { return }
++            guard self.player?.timeControlStatus != .playing else { return }
++            guard attempt < 3 else { return }
++            if attempt < 2 {
++                self.shouldResumeAfterAudioLoss = true
++                self.scheduleAudioRecovery(reason: reason, delay: 0.2, attempt: attempt + 1)
++            } else {
++                let resume = self.progress
++                self.loadCurrent(resumeAt: resume)
++            }
++        }
+     }
+ 
+     // MARK: - 播放历史与统计
+@@ -2423,10 +2439,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -3550,7 +3679,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2450,20 @@
+@@ -2473,6 +2491,20 @@
          publishNowPlayingInfo()
      }
  
@@ -3571,7 +3700,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2475,9 @@
+@@ -2484,6 +2516,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -3581,7 +3710,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2497,7 @@
+@@ -2503,6 +2538,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -4459,7 +4588,7 @@ diff --git a/Sonicove/RootView.swift b/Sonicove/RootView.swift
 diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 --- a/Sonicove/SearchView.swift
 +++ b/Sonicove/SearchView.swift
-@@ -283,12 +283,40 @@
+@@ -283,12 +283,55 @@
      @Environment(\.horizontalSizeClass) private var horizontalSizeClass
      @Environment(\.sonicoveUsesSharedRootBackdrop) private var usesSharedRootBackdrop
      @AppStorage("sonicove.uiStyle") private var uiStyleRaw = SonicoveUIStyle.liquid.rawValue
@@ -4486,7 +4615,22 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
 +            case .qishui: return nil
 +            }
 +        }
-+        return mapped.isEmpty ? [.netease, .qq, .kugou, .kuwo, .migu] : mapped
++        return mapped.isEmpty ? fallbackAggregateProviders : mapped
++    }
++
++    /// 兜底顺序也跟用户拖的手动顺序，只在完全取不到时用默认顺序。
++    private var fallbackAggregateProviders: [SearchCatalogProvider] {
++        let ordered = platformPrefs.orderedSearchProviders.compactMap { provider -> SearchCatalogProvider? in
++            switch provider {
++            case .netease: return .netease
++            case .qq: return .qq
++            case .kugou: return .kugou
++            case .kuwo: return .kuwo
++            case .migu: return .migu
++            case .qishui: return nil
++            }
++        }
++        return ordered.isEmpty ? [.netease, .qq, .kugou, .kuwo, .migu] : ordered
 +    }
 +    private static func catalogProvider(for provider: SearchProvider) -> SearchCatalogProvider? {
 +        switch provider {
@@ -4501,33 +4645,121 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
      /// 已加载热门搜索的 provider（避免切 tab 反复加载）
      @State private var hotLoadedProvider: SearchCatalogProvider?
      @State private var resultType: SearchResultType = .all
-@@ -1544,7 +1572,7 @@
+@@ -1544,16 +1587,19 @@
      ) async -> [Song] {
          switch provider {
          case .aggregate:
 -            let providers: [SearchCatalogProvider] = [.netease, .qq, .kugou, .kuwo, .migu]
+-            let completedResults = await withTaskGroup(of: [Song].self, returning: [[Song]].self) { group in
+-                for candidate in providers {
++            // 并发拓，但结果按「平台显示」里用户拖动的手动顺序放回去。
 +            let providers: [SearchCatalogProvider] = orderedAggregateProviders
-             let completedResults = await withTaskGroup(of: [Song].self, returning: [[Song]].self) { group in
-                 for candidate in providers {
++            let completedResults = await withTaskGroup(of: (Int, [Song]).self, returning: [[Song]].self) { group in
++                for (index, candidate) in providers.enumerated() {
                      group.addTask {
-@@ -1574,7 +1602,7 @@
+-                        await self.catalogSongs(keyword: keyword, provider: candidate, limit: limit)
+-                    }
+-                }
+-                var values: [[Song]] = []
+-                for await value in group { values.append(value) }
+-                return values
++                        (index, await self.catalogSongs(keyword: keyword, provider: candidate, limit: limit))
++                    }
++                }
++                var slots = [[Song]](repeating: [], count: providers.count)
++                for await value in group where value.0 < slots.count {
++                    slots[value.0] = value.1
++                }
++                return slots
+             }
+             return deduplicatedSongs(completedResults.flatMap { $0 })
+         case .kuwo:
+@@ -1574,14 +1620,18 @@
      private func catalogArtists(keyword: String, provider: SearchCatalogProvider, limit: Int) async -> [Artist] {
          switch provider {
          case .aggregate:
 -            let providers: [SearchCatalogProvider] = [.netease, .qq, .kugou, .kuwo, .migu]
+-            let groups = await withTaskGroup(of: [Artist].self, returning: [[Artist]].self) { group in
+-                for candidate in providers {
+-                    group.addTask { await self.catalogArtists(keyword: keyword, provider: candidate, limit: limit) }
+-                }
+-                var result: [[Artist]] = []
+-                for await value in group { result.append(value) }
+-                return result
 +            let providers: [SearchCatalogProvider] = orderedAggregateProviders
-             let groups = await withTaskGroup(of: [Artist].self, returning: [[Artist]].self) { group in
-                 for candidate in providers {
-                     group.addTask { await self.catalogArtists(keyword: keyword, provider: candidate, limit: limit) }
-@@ -1605,7 +1633,7 @@
++            let groups = await withTaskGroup(of: (Int, [Artist]).self, returning: [[Artist]].self) { group in
++                for (index, candidate) in providers.enumerated() {
++                    group.addTask {
++                        (index, await self.catalogArtists(keyword: keyword, provider: candidate, limit: limit))
++                    }
++                }
++                var slots = [[Artist]](repeating: [], count: providers.count)
++                for await value in group where value.0 < slots.count {
++                    slots[value.0] = value.1
++                }
++                return slots
+             }
+             var seen = Set<String>()
+             return groups.flatMap { $0 }.filter {
+@@ -1605,14 +1655,18 @@
      private func catalogAlbums(keyword: String, provider: SearchCatalogProvider, limit: Int) async -> [Album] {
          switch provider {
          case .aggregate:
 -            let providers: [SearchCatalogProvider] = [.netease, .qq, .kugou, .kuwo, .migu]
+-            let groups = await withTaskGroup(of: [Album].self, returning: [[Album]].self) { group in
+-                for candidate in providers {
+-                    group.addTask { await self.catalogAlbums(keyword: keyword, provider: candidate, limit: limit) }
+-                }
+-                var result: [[Album]] = []
+-                for await value in group { result.append(value) }
+-                return result
 +            let providers: [SearchCatalogProvider] = orderedAggregateProviders
-             let groups = await withTaskGroup(of: [Album].self, returning: [[Album]].self) { group in
-                 for candidate in providers {
-                     group.addTask { await self.catalogAlbums(keyword: keyword, provider: candidate, limit: limit) }
++            let groups = await withTaskGroup(of: (Int, [Album]).self, returning: [[Album]].self) { group in
++                for (index, candidate) in providers.enumerated() {
++                    group.addTask {
++                        (index, await self.catalogAlbums(keyword: keyword, provider: candidate, limit: limit))
++                    }
++                }
++                var slots = [[Album]](repeating: [], count: providers.count)
++                for await value in group where value.0 < slots.count {
++                    slots[value.0] = value.1
++                }
++                return slots
+             }
+             var seen = Set<String>()
+             return groups.flatMap { $0 }.filter {
+@@ -1640,17 +1694,20 @@
+     private func catalogPlaylistsThrowing(keyword: String, provider: SearchCatalogProvider, limit: Int) async throws -> [Playlist] {
+         switch provider {
+         case .aggregate:
+-            async let netease = NetEaseAPI.shared.searchPlaylists(keyword: keyword, limit: limit)
+-            async let qq = QQMusicAPI.shared.searchPlaylists(keyword: keyword, limit: limit)
+-            async let kugou = AdditionalCatalogSearchAPI.searchKugouPlaylists(keyword: keyword, limit: limit)
+-            async let kuwo = AdditionalCatalogSearchAPI.searchKuwoPlaylists(keyword: keyword, limit: limit)
+-            async let migu = AdditionalCatalogSearchAPI.searchMiguPlaylists(keyword: keyword, limit: limit)
+-            let neteaseItems = (try? await netease) ?? []
+-            let qqItems = (try? await qq) ?? []
+-            let kugouItems = (try? await kugou) ?? []
+-            let kuwoItems = (try? await kuwo) ?? []
+-            let miguItems = (try? await migu) ?? []
+-            let all = neteaseItems + qqItems + kugouItems + kuwoItems + miguItems
++            let providers: [SearchCatalogProvider] = orderedAggregateProviders
++            let groups = await withTaskGroup(of: (Int, [Playlist]).self, returning: [[Playlist]].self) { group in
++                for (index, candidate) in providers.enumerated() {
++                    group.addTask {
++                        (index, await self.catalogPlaylists(keyword: keyword, provider: candidate, limit: limit))
++                    }
++                }
++                var slots = [[Playlist]](repeating: [], count: providers.count)
++                for await value in group where value.0 < slots.count {
++                    slots[value.0] = value.1
++                }
++                return slots
++            }
++            let all = groups.flatMap { $0 }
+             var seen = Set<String>()
+             return all.filter {
+                 let key = "\($0.name.localizedLowercase)|\($0.creatorName.localizedLowercase)"
 diff --git a/Sonicove/SonicoveLogger.swift b/Sonicove/SonicoveLogger.swift
 --- a/Sonicove/SonicoveLogger.swift
 +++ b/Sonicove/SonicoveLogger.swift
@@ -4832,7 +5064,28 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
              )
              if let resolved {
                  storeResolution(resolved, for: cacheKey)
-@@ -158,7 +234,8 @@
+@@ -116,7 +192,19 @@
+ 
+     private static func sourceCandidates(for primary: SongSource, includeFallbacks: Bool) -> [SongSource] {
+         guard includeFallbacks else { return [primary] }
+-        return [primary, .netease, .qq, .kugou, .kuwo, .migu].reduce(into: []) { result, item in
++        // 回退尝试的平台顺序跟用户在「平台显示」里拖的手动顺序一致。
++        let ordered = PlatformPreferenceStore.shared.orderedSearchProviders.map { provider -> SongSource in
++            switch provider {
++            case .netease: return .netease
++            case .qq: return .qq
++            case .kugou: return .kugou
++            case .kuwo: return .kuwo
++            case .migu: return .migu
++            case .qishui: return .qishui
++            }
++        }
++        let seed = ordered.isEmpty ? [.netease, .qq, .kugou, .kuwo, .migu] : ordered
++        return ([primary] + seed).reduce(into: []) { result, item in
+             if !result.contains(item) { result.append(item) }
+         }
+     }
+@@ -158,7 +246,8 @@
              if entry.expiresAt <= now {
                  resolutionCache.removeValue(forKey: key)
              } else {
@@ -4842,7 +5095,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                      return nil
                  }
                  return entry.resolved
-@@ -176,7 +253,8 @@
+@@ -176,7 +265,8 @@
          guard let url = URL(string: persistentEntry.url),
                let quality = ThirdPartyAudioQuality(rawValue: persistentEntry.quality),
                let host = url.host?.lowercased(),
@@ -4852,7 +5105,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
              persistentResolutionCache.removeValue(forKey: key)
              persistCacheLocked()
              return nil
-@@ -194,6 +272,10 @@
+@@ -194,6 +284,10 @@
          resolutionCacheLock.lock()
          loadPersistentCacheIfNeededLocked()
          let now = Date()
@@ -4863,7 +5116,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
          resolutionCache[key] = ResolutionCacheEntry(
              resolved: resolved,
              expiresAt: now.addingTimeInterval(resolutionCacheTTL)
-@@ -249,7 +331,8 @@
+@@ -249,7 +343,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          quality: ThirdPartyAudioQuality,
@@ -4873,7 +5126,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard !sources.isEmpty else { return nil }
  
-@@ -257,12 +340,14 @@
+@@ -257,12 +352,14 @@
          var seen = Set<String>()
          let uniqueSources = sources.filter { seen.insert(requestFingerprint(for: $0)).inserted }
  
@@ -4890,7 +5143,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                              source: source,
                              name: name,
                              artists: artists,
-@@ -272,21 +357,63 @@
+@@ -272,21 +369,63 @@
                              qqMediaMid: qqMediaMid,
                              kugouID: kugouID,
                              preferredQuality: quality,
@@ -4967,7 +5220,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                  }
              }
              for await result in group {
-@@ -297,6 +424,335 @@
+@@ -297,6 +436,335 @@
              }
              return nil
          }
@@ -5303,7 +5556,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      }
  
      private static func canUse(source: ThirdPartySource, songSource: SongSource, neteaseID: Int, qqMid: String?, kugouID: String?) -> Bool {
-@@ -328,7 +784,8 @@
+@@ -328,7 +796,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          preferredQuality: ThirdPartyAudioQuality,
@@ -5313,7 +5566,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard !source.template.isEmpty else { return nil }
          let expectedProvider = providerCode(for: songSource)
-@@ -356,6 +813,9 @@
+@@ -356,6 +825,9 @@
          if requiresAPIKey && apiKeys.isEmpty {
              return nil
          }
@@ -5323,7 +5576,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
          for songID in songIDs {
              var baseURLString = source.template
              let idValues: [String: String] = [
-@@ -376,7 +836,7 @@
+@@ -376,7 +848,7 @@
                  .trimmingCharacters(in: .whitespacesAndNewlines)
              baseURLString = baseURLString.replacingOccurrences(of: "{keyword}", with: urlEncoded(keyword))
              baseURLString = baseURLString.replacingOccurrences(of: "{artist}", with: urlEncoded(artists))
@@ -5332,7 +5585,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                  let urlString = replacingQualityPlaceholders(in: baseURLString, with: quality)
                  if !apiKeys.isEmpty {
                      for (originalIndex, apiKey) in apiKeys {
-@@ -422,7 +882,8 @@
+@@ -422,7 +894,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          preferredQuality: ThirdPartyAudioQuality,
@@ -5342,7 +5595,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else { return nil }
          let songIDs: [String]
-@@ -449,7 +910,9 @@
+@@ -449,7 +922,9 @@
              return nil
          }
  
@@ -5667,8 +5920,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.9"
-+        CURRENT_PROJECT_VERSION: "9"
++        MARKETING_VERSION: "0.0.10"
++        CURRENT_PROJECT_VERSION: "10"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
