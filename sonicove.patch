@@ -1565,7 +1565,7 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
              runtimeQueue.async {
                  guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else {
                      let platform = source.headers["source"] ?? "全部"
-@@ -790,26 +799,26 @@
+@@ -790,26 +799,34 @@
                            let scheme = url.scheme?.lowercased(),
                            ["http", "https"].contains(scheme),
                            url.host != nil else {
@@ -1574,8 +1574,15 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
                              status: .unavailable,
                              message: "配置不完整",
                              detail: "缺少可识别的 HTTP 请求地址。"
--                        ))
 +                        )))
++                        return
++                    }
++                    if UnblockService.apiSourceTemplate(source) != nil {
++                        // TideMusic 式 API 音源：交给后端探针真跑一次接口。
++                        continuation.resume(returning: .ready(
++                            details: "API 音源（\(platform)）",
++                            probeProvider: Self.probeProviderCode(source.headers["source"])
+                         ))
                          return
                      }
 -                    continuation.resume(returning: SourceCheckResult(
@@ -1600,7 +1607,7 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
                      return
                  }
                  let snapshot = runtime.capabilitySnapshot()
-@@ -818,23 +827,57 @@
+@@ -818,23 +835,68 @@
                      .keys
                      .sorted()
                  guard !usable.isEmpty else {
@@ -1662,10 +1669,21 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
 +                message: "脚本能加载，但后端不可用",
 +                detail: "支持：\(details)；\(probe.detail)"
 +            )
++        }
++    }
++
++    /// 把音源头里的平台写法归一成 LX 平台码（wy/tx/kg/kw/mg），默认 wy。
++    private static func probeProviderCode(_ raw: String?) -> String {
++        switch (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
++        case "qq", "tx", "qqmusic": return "tx"
++        case "kugou", "kg": return "kg"
++        case "kuwo", "kw": return "kw"
++        case "migu", "mg": return "mg"
++        default: return "wy"
          }
      }
  
-@@ -852,7 +895,7 @@
+@@ -852,7 +914,7 @@
          excludedHosts: Set<String>
      ) async -> UnblockService.Resolved? {
          await withCheckedContinuation { continuation in
@@ -1674,7 +1692,7 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
                  continuation.resume(returning: self.resolveSync(
                      source: source,
                      script: script,
-@@ -913,8 +956,21 @@
+@@ -913,8 +975,21 @@
          )
      }
  
@@ -4778,7 +4796,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                              source: source,
                              name: name,
                              artists: artists,
-@@ -272,21 +316,39 @@
+@@ -272,21 +316,49 @@
                              qqMediaMid: qqMediaMid,
                              kugouID: kugouID,
                              preferredQuality: quality,
@@ -4786,6 +4804,16 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 +                            excludedHosts: excludedHosts,
 +                            exactQuality: exactQuality
 +                        )
++                    } else if let api = apiSourceRequest(
++                        source: source,
++                        songSource: songSource,
++                        neteaseID: neteaseID,
++                        qqMid: qqMid,
++                        kugouID: kugouID,
++                        quality: quality
++                    ) {
++                        // TideMusic 那套「内置 API 音源」：直接拼它自己的接口（返回的就是音频流）。
++                        candidate = api
 +                    } else {
 +                        candidate = await presetSourceRequest(
 +                            source: source,
@@ -4831,10 +4859,122 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                  }
              }
              for await result in group {
-@@ -297,6 +359,189 @@
+@@ -297,6 +369,331 @@
              }
              return nil
          }
++    }
++
++    // MARK: - TideMusic 式「内置 API 音源」
++
++    /// 这类音源（`{id,name,type:"api",url,platforms}`）导入后 template 只是站点根地址，
++    /// 不是 `{id}/{quality}` 模板，也没有 LX 脚本，所以以前拼出来的请求就是个裸域名（返回 HTML）→ 播不了。
++    /// 这里按站点协议把它补成真实接口；这些接口直接吐音频流，返回的 URL 本身就是播放地址。
++    private static func apiSourceRequest(
++        source: ThirdPartySource,
++        songSource: SongSource,
++        neteaseID: Int,
++        qqMid: String?,
++        kugouID: String?,
++        quality: ThirdPartyAudioQuality
++    ) -> Resolved? {
++        guard let template = apiSourceTemplate(source), let url = apiSourceURL(
++            template: template,
++            songSource: songSource,
++            neteaseID: neteaseID,
++            qqMid: qqMid,
++            kugouID: kugouID,
++            quality: quality
++        ) else { return nil }
++        return Resolved(url: url, source: source.name, quality: quality)
++    }
++
++    /// 只有在「没有脚本、template 是个干净的站点根地址」时才当 API 音源处理。
++    static func apiSourceTemplate(_ source: ThirdPartySource) -> String? {
++        if let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty { return nil }
++        let template = source.template.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard template.lowercased().hasPrefix("http"), !template.contains("?"), !template.contains("{") else { return nil }
++        return template
++    }
++
++    private static func apiSourceURL(
++        template: String,
++        songSource: SongSource,
++        neteaseID: Int,
++        qqMid: String?,
++        kugouID: String?,
++        quality: ThirdPartyAudioQuality
++    ) -> URL? {
++        let base = template.hasSuffix("/") ? String(template.dropLast()) : template
++        guard let host = URL(string: template)?.host?.lowercased(), !host.isEmpty else { return nil }
++        // 1) 松间听雨（mcp.nianxinxz.com）：/share/ceshi/{wy,tx,kg,kw,mg}.php?id=&level=&type=mp3
++        // 2) 淡月疏星（yinyue.haitangw.net）：/{wy/wy.php,qq/qq_kw.php,kg/kg_song_kw.php,kw/kw.php,mg/migu.php}
++        let isNianxin = host.contains("nianxinxz.com")
++        let isHaitangw = host.contains("haitangw.net") && !host.contains("musicserver")
++        guard isNianxin || isHaitangw else { return nil }
++
++        let code: String
++        let file: String
++        var songID: String
++        switch songSource {
++        case .netease:
++            code = "wy"
++            songID = neteaseID > 0 ? String(neteaseID) : ""
++        case .qq:
++            code = "tx"
++            songID = (qqMid ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
++        case .kugou:
++            code = "kg"
++            songID = (kugouID ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
++        case .kuwo:
++            code = "kw"
++            songID = neteaseID > 0 ? String(neteaseID) : ""
++        case .migu:
++            code = "mg"
++            songID = neteaseID > 0 ? String(neteaseID) : ""
++        case .qishui:
++            return nil
++        }
++        guard !songID.isEmpty else { return nil }
++
++        let level = apiSourceLevel(for: quality)
++        let path: String
++        if isNianxin {
++            file = "\(code).php"
++            path = base + "/share/ceshi/" + file
++        } else {
++            switch code {
++            case "wy": file = "wy/wy.php"
++            case "tx": file = "qq/qq_kw.php"
++            case "kg": file = "kg/kg_song_kw.php"
++            case "kw": file = "kw/kw.php"
++            default: file = "mg/migu.php"
++            }
++            path = base + "/" + file
++        }
++        guard var comps = URLComponents(string: path) else { return nil }
++        var items: [URLQueryItem] = []
++        if isNianxin {
++            items.append(URLQueryItem(name: "id", value: songID))
++            items.append(URLQueryItem(name: "level", value: level))
++            items.append(URLQueryItem(name: "type", value: "mp3"))
++        } else {
++            items.append(URLQueryItem(name: "type", value: "mp3"))
++            items.append(URLQueryItem(name: "id", value: songID))
++            items.append(URLQueryItem(name: "level", value: level))
++        }
++        comps.queryItems = items
++        return comps.url
++    }
++
++    private static func apiSourceLevel(for quality: ThirdPartyAudioQuality) -> String {
++        switch quality {
++        case .kb128: return "standard"
++        case .kb320: return "exhigh"
++        case .flac: return "lossless"
++        case .flac24bit, .hires: return "hires"
++        case .atmos, .atmosPlus, .master: return "master"
++        }
 +    }
 +
 +    private static func isURLUnusable(_ url: URL) -> Bool {
@@ -4866,6 +5006,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 +            guard let http = response as? HTTPURLResponse else { return nil }
 +            let status = http.statusCode
 +            if status == 416 { return true }
++            if (300..<400).contains(status) { return false }
 +            if (400..<600).contains(status) { return false }
 +            guard (200..<300).contains(status) else { return nil }
 +            if let text = String(data: data.prefix(24), encoding: .utf8) {
@@ -4961,8 +5102,9 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 +    /// 自检的后端探针：拿一首探针歌曲真跑一遍脚本的 musicUrl，
 +    /// 确认脚本不只能加载，而且后端还能给出真的能播的地址。
 +    static func probeSource(_ source: ThirdPartySource, provider: String) async -> SourceProbeOutcome {
-+        guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else {
-+            return SourceProbeOutcome(passed: false, provider: provider, detail: "不是脚本音源，无法探测后端")
++        let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
++        guard !script.isEmpty || apiSourceTemplate(source) != nil else {
++            return SourceProbeOutcome(passed: false, provider: provider, detail: "不是可识别的音源（既没有脚本，也不是已知的 API 音源）")
 +        }
 +        guard let songSource = songSource(forProvider: provider) else {
 +            return SourceProbeOutcome(passed: false, provider: provider, detail: "不支持的平台代码：\(provider)")
@@ -4992,6 +5134,34 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 +            kugouID = hash
 +        }
 +        var lastDetail = "脚本没有返回播放地址（后端可能已失效）"
++        if script.isEmpty {
++            // TideMusic 式 API 音源：直接拼它的接口（接口本身就吐音频流）。
++            guard let template = apiSourceTemplate(source) else {
++                return SourceProbeOutcome(passed: false, provider: provider, detail: "无法识别该 API 音源的接口")
++            }
++            var lastAPI = "接口没有返回可用地址"
++            for quality in [ThirdPartyAudioQuality.kb320, .kb128] {
++                guard let url = apiSourceURL(
++                    template: template,
++                    songSource: songSource,
++                    neteaseID: track.id,
++                    qqMid: qqMid ?? track.qqMid,
++                    kugouID: kugouID ?? track.kugouHash,
++                    quality: quality
++                ) else { continue }
++                let verdict = await probePlaybackURL(url)
++                if verdict == false {
++                    lastAPI = "接口返回的地址打不开（3xx/4xx/HTML）：host=\(url.host ?? "")"
++                    continue
++                }
++                return SourceProbeOutcome(
++                    passed: true,
++                    provider: provider,
++                    detail: "试播《\(track.name)》\(quality.rawValue) 通过，host=\(url.host ?? "")（已确认是音频）"
++                )
++            }
++            return SourceProbeOutcome(passed: false, provider: provider, detail: lastAPI)
++        }
 +        for quality in ["320k", "128k"] {
 +            guard let resolved = await LXScriptSourceRunner.shared.resolve(
 +                source: source,
@@ -5021,7 +5191,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      }
  
      private static func canUse(source: ThirdPartySource, songSource: SongSource, neteaseID: Int, qqMid: String?, kugouID: String?) -> Bool {
-@@ -328,7 +573,8 @@
+@@ -328,7 +725,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          preferredQuality: ThirdPartyAudioQuality,
@@ -5031,7 +5201,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard !source.template.isEmpty else { return nil }
          let expectedProvider = providerCode(for: songSource)
-@@ -356,6 +602,9 @@
+@@ -356,6 +754,9 @@
          if requiresAPIKey && apiKeys.isEmpty {
              return nil
          }
@@ -5041,7 +5211,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
          for songID in songIDs {
              var baseURLString = source.template
              let idValues: [String: String] = [
-@@ -376,7 +625,7 @@
+@@ -376,7 +777,7 @@
                  .trimmingCharacters(in: .whitespacesAndNewlines)
              baseURLString = baseURLString.replacingOccurrences(of: "{keyword}", with: urlEncoded(keyword))
              baseURLString = baseURLString.replacingOccurrences(of: "{artist}", with: urlEncoded(artists))
@@ -5050,7 +5220,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                  let urlString = replacingQualityPlaceholders(in: baseURLString, with: quality)
                  if !apiKeys.isEmpty {
                      for (originalIndex, apiKey) in apiKeys {
-@@ -422,7 +671,8 @@
+@@ -422,7 +823,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          preferredQuality: ThirdPartyAudioQuality,
@@ -5060,7 +5230,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else { return nil }
          let songIDs: [String]
-@@ -449,7 +699,9 @@
+@@ -449,7 +851,9 @@
              return nil
          }
  
@@ -5385,8 +5555,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.7"
-+        CURRENT_PROJECT_VERSION: "7"
++        MARKETING_VERSION: "0.0.8"
++        CURRENT_PROJECT_VERSION: "8"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
