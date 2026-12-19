@@ -2259,7 +2259,7 @@ diff --git a/Sonicove/PlatformPreferenceStore.swift b/Sonicove/PlatformPreferenc
 +    let dragOffset: CGFloat
 +    let onToggle: () -> Void
 +    let onDragChanged: (CGFloat) -> Void
-+    let onDragEnded: (CGFloat) -> Void
++    let onDragEnded: () -> Void
 +
 +    var body: some View {
 +        HStack(spacing: 10) {
