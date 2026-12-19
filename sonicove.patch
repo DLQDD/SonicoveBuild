@@ -1797,6 +1797,24 @@ diff --git a/Sonicove/LoginView.swift b/Sonicove/LoginView.swift
 diff --git a/Sonicove/MiniPlayerView.swift b/Sonicove/MiniPlayerView.swift
 --- a/Sonicove/MiniPlayerView.swift
 +++ b/Sonicove/MiniPlayerView.swift
+@@ -124,14 +124,14 @@
+             .id(player.currentSong?.identityKey ?? "sonicove-mini-player-empty")
+             .shadow(color: .black.opacity(0.15), radius: 4, y: 1)
+ 
+-            VStack(alignment: .leading, spacing: presentation.isInline ? 2 : 3) {
++            VStack(alignment: .leading, spacing: presentation.isInline ? 2 : 2) {
+                 Text(player.currentSong?.name ?? "")
+-                    .font(.system(size: presentation.isInline ? 10 : 13, weight: .semibold))
++                    .font(.system(size: presentation.isInline ? 10 : 14, weight: .semibold))
+                     .foregroundStyle(.primary)
+                     .lineLimit(1)
+ 
+                 Text(currentLyricLine?.text ?? player.currentSong?.artists ?? "")
+-                    .font(.system(size: presentation.isInline ? 8 : 10))
++                    .font(.system(size: presentation.isInline ? 9 : 12, weight: .medium))
+                     .foregroundStyle(.secondary)
+                     .lineLimit(1)
+                     .truncationMode(.tail)
 @@ -175,6 +175,10 @@
              raw = await KugouMusicAPI.shared.lyric(hash: hash, duration: song.duration)
          } else if song.source == .qq, let mid = song.qqMid {
@@ -4915,8 +4933,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.4"
-+        CURRENT_PROJECT_VERSION: "4"
++        MARKETING_VERSION: "0.0.5"
++        CURRENT_PROJECT_VERSION: "5"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
