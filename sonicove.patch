@@ -1047,7 +1047,33 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
          }
      }
  }
-@@ -283,13 +351,40 @@
+@@ -242,6 +310,25 @@
+     let quality: String
+     let bytes: Int
+     let createdAt: Date
++    /// 下载时的原始 Song（封面 / 平台 / 歌词标识都带着）；旧记录没有这个字段。
++    var song: Song? = nil
++
++    /// 本地文件地址
++    func localURL(in directory: URL) -> URL {
++        directory.appendingPathComponent(fileName)
++    }
++
++    /// 能直接交给播放器的本地 Song。
++    func playableSong(in directory: URL) -> Song {
++        let url = localURL(in: directory)
++        let base = song ?? Song.recoveredFromDownloadRecord(
++            identityKey: identityKey,
++            name: name,
++            artists: artists,
++            album: album
++        )
++        return base.attachingLocalFile(url)
++    }
+ }
+ 
+ @MainActor
+@@ -283,13 +370,40 @@
          return dir
      }
  
@@ -1095,7 +1121,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
      }
  
      func add(record: DownloadRecord) {
-@@ -312,13 +407,14 @@
+@@ -312,13 +426,14 @@
              return false
          }
          let size = (try? FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? Int) ?? 0
@@ -1111,7 +1137,7 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
              bytes: size,
              createdAt: Date()
          ))
-@@ -346,6 +442,51 @@
+@@ -346,6 +461,52 @@
          guard let data = defaults.data(forKey: key),
                let saved = try? JSONDecoder().decode([DownloadRecord].self, from: data) else { return }
          records = saved
@@ -1155,7 +1181,8 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
 +                fileName: fileName,
 +                quality: quality,
 +                bytes: record.bytes,
-+                createdAt: record.createdAt
++                createdAt: record.createdAt,
++                song: record.song
 +            ))
 +        }
 +        records = updated
@@ -1163,16 +1190,28 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
      }
  }
  
-@@ -446,7 +587,7 @@
+@@ -446,9 +607,10 @@
                          artists: song.artists,
                          album: song.album,
                          fileName: url.lastPathComponent,
 -                        quality: quality.title,
 +                        quality: AudioFileFormat.label(forExtension: url.pathExtension),
                          bytes: size,
-                         createdAt: Date()
+-                        createdAt: Date()
++                        createdAt: Date(),
++                        song: song
                      ))
-@@ -875,7 +1016,7 @@
+                     self.update(song: song, state: .finished)
+                     self.currentProgress = 1
+@@ -804,6 +966,7 @@
+ 
+ struct DownloadManagerSheet: View {
+     @EnvironmentObject private var theme: ThemeStore
++    @EnvironmentObject private var player: PlayerManager
+     @Environment(\.dismiss) private var dismissAction
+     @ObservedObject private var store = DownloadStore.shared
+     @ObservedObject private var batch = BatchDownloader.shared
+@@ -875,7 +1038,7 @@
              Button(sonicoveLocalized("取消", "Cancel"), role: .cancel) {}
          } message: {
              Text(sonicoveLocalized(
@@ -1181,6 +1220,46 @@ diff --git a/Sonicove/DownloadManager.swift b/Sonicove/DownloadManager.swift
                  "New downloads are saved under the app folder in Files."
              ))
          }
+@@ -1208,6 +1371,18 @@
+         .frame(maxWidth: .infinity, maxHeight: .infinity)
+     }
+ 
++    /// 点已下载的歌曲：直接播本地文件（离线也能听，不再走在线解析）。
++    private func playDownloaded(_ record: DownloadRecord) {
++        let url = store.directory().appendingPathComponent(record.fileName)
++        guard FileManager.default.fileExists(atPath: url.path) else {
++            ToastCenter.shared.show(sonicoveLocalized("找不到下载的音频文件", "Downloaded file is missing"))
++            return
++        }
++        SonicoveHaptics.tap()
++        player.play(songs: [record.playableSong(in: store.directory())], startAt: 0)
++        dismissAction()
++    }
++
+     private func row(_ record: DownloadRecord) -> some View {
+         HStack(spacing: 12) {
+             if isSelecting {
+@@ -1238,12 +1413,15 @@
+         .padding(.vertical, 6)
+         .contentShape(Rectangle())
+         .onTapGesture {
+-            guard isSelecting else { return }
+-            SonicoveHaptics.tap()
+-            if selection.contains(record.identityKey) {
+-                selection.remove(record.identityKey)
++            if isSelecting {
++                SonicoveHaptics.tap()
++                if selection.contains(record.identityKey) {
++                    selection.remove(record.identityKey)
++                } else {
++                    selection.insert(record.identityKey)
++                }
+             } else {
+-                selection.insert(record.identityKey)
++                playDownloaded(record)
+             }
+         }
+         .onLongPressGesture(minimumDuration: 0.45) {
 diff --git a/Sonicove/KugouMusicAPI.swift b/Sonicove/KugouMusicAPI.swift
 --- a/Sonicove/KugouMusicAPI.swift
 +++ b/Sonicove/KugouMusicAPI.swift
@@ -2036,6 +2115,124 @@ diff --git a/Sonicove/Models.swift b/Sonicove/Models.swift
          }
      }
  
+@@ -245,6 +304,8 @@
+     let qishuiTrackID: String?
+     /// 付费/VIP 标记（网易云：0 免费、1 VIP、4 付费单曲；QQ：0 免费、非 0 付费）
+     let fee: Int
++    /// 已下载到本机的音频文件：非 nil 时播放器直接播本地文件，不再走在线解析。
++    let localFileURL: URL?
+ 
+     var formattedDuration: String {
+         let total = max(0, Int(duration))
+@@ -303,7 +364,7 @@
+         }
+     }
+ 
+-    init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: SongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, miguCopyrightId: String? = nil, miguLyricURL: URL? = nil, qishuiTrackID: String? = nil, fee: Int = 0) {
++    init(id: Int, name: String, artists: String, album: String, coverURL: URL?, duration: TimeInterval, source: SongSource = .netease, qqMid: String? = nil, qqMediaMid: String? = nil, kugouHash: String? = nil, kugouAlbumAudioId: String? = nil, kugouAlbumId: String? = nil, kugouQualityHashes: [String: String]? = nil, miguCopyrightId: String? = nil, miguLyricURL: URL? = nil, qishuiTrackID: String? = nil, fee: Int = 0, localFileURL: URL? = nil) {
+         self.id = id
+         self.name = name
+         self.artists = artists
+@@ -321,6 +382,7 @@
+         self.miguLyricURL = miguLyricURL
+         self.qishuiTrackID = qishuiTrackID
+         self.fee = fee
++        self.localFileURL = localFileURL
+     }
+ 
+     init?(json: [String: Any]) {
+@@ -353,10 +415,11 @@
+         miguCopyrightId = nil
+         miguLyricURL = nil
+         qishuiTrackID = nil
++        localFileURL = nil
+         fee = json["fee"] as? Int ?? 0
+     }
+ 
+-    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, kugouHash, kugouAlbumAudioId, kugouAlbumId, kugouQualityHashes, miguCopyrightId, miguLyricURL, qishuiTrackID, fee }
++    private enum CodingKeys: String, CodingKey { case id, name, artists, album, coverURL, duration, source, qqMid, qqMediaMid, kugouHash, kugouAlbumAudioId, kugouAlbumId, kugouQualityHashes, miguCopyrightId, miguLyricURL, qishuiTrackID, fee, localFileURL }
+ 
+     init(from decoder: Decoder) throws {
+         let c = try decoder.container(keyedBy: CodingKeys.self)
+@@ -377,6 +440,7 @@
+         miguLyricURL = try c.decodeIfPresent(URL.self, forKey: .miguLyricURL)
+         qishuiTrackID = try c.decodeIfPresent(String.self, forKey: .qishuiTrackID)
+         fee = try c.decodeIfPresent(Int.self, forKey: .fee) ?? 0
++        localFileURL = try c.decodeIfPresent(URL.self, forKey: .localFileURL)
+     }
+ 
+     func encode(to encoder: Encoder) throws {
+@@ -398,6 +462,70 @@
+         try c.encodeIfPresent(miguLyricURL, forKey: .miguLyricURL)
+         try c.encodeIfPresent(qishuiTrackID, forKey: .qishuiTrackID)
+         try c.encode(fee, forKey: .fee)
++        try c.encodeIfPresent(localFileURL, forKey: .localFileURL)
++    }
++}
++
++extension Song {
++    /// 同一首歌的副本，但挂上一个本地文件地址（已下载的文件）。
++    func attachingLocalFile(_ url: URL?) -> Song {
++        Song(
++            id: id, name: name, artists: artists, album: album, coverURL: coverURL,
++            duration: duration, source: source, qqMid: qqMid, qqMediaMid: qqMediaMid,
++            kugouHash: kugouHash, kugouAlbumAudioId: kugouAlbumAudioId, kugouAlbumId: kugouAlbumId,
++            kugouQualityHashes: kugouQualityHashes, miguCopyrightId: miguCopyrightId,
++            miguLyricURL: miguLyricURL, qishuiTrackID: qishuiTrackID, fee: fee,
++            localFileURL: url
++        )
++    }
++
++    /// 旧版下载记录只存了 identityKey，这里按前缀还原一个能播本地文件的 Song。
++    static func recoveredFromDownloadRecord(
++        identityKey: String,
++        name: String,
++        artists: String,
++        album: String
++    ) -> Song {
++        func number(after prefix: String) -> Int? {
++            guard identityKey.hasPrefix(prefix) else { return nil }
++            return Int(identityKey.dropFirst(prefix.count))
++        }
++        if let id = number(after: "netease-") {
++            return Song(id: id, name: name, artists: artists, album: album, coverURL: nil, duration: 0, source: .netease)
++        }
++        if let id = number(after: "qq-") {
++            return Song(id: id, name: name, artists: artists, album: album, coverURL: nil, duration: 0, source: .qq)
++        }
++        if let id = number(after: "kugou-") {
++            return Song(id: id, name: name, artists: artists, album: album, coverURL: nil, duration: 0, source: .kugou)
++        }
++        if let id = number(after: "kuwo-") {
++            return Song(id: id, name: name, artists: artists, album: album, coverURL: nil, duration: 0, source: .kuwo)
++        }
++        if let id = number(after: "migu-") {
++            return Song(id: id, name: name, artists: artists, album: album, coverURL: nil, duration: 0, source: .migu)
++        }
++        if identityKey.hasPrefix("qishui-") {
++            let track = String(identityKey.dropFirst("qishui-".count))
++            return Song(
++                id: stableLocalID(name + artists + track),
++                name: name, artists: artists, album: album, coverURL: nil, duration: 0,
++                source: .qishui, qishuiTrackID: track
++            )
++        }
++        // 本地导入的文件（或其他旧记录）：用稳定 hash 做 id，不依赖 Swift 的随机 hashValue。
++        return Song(
++            id: stableLocalID(name + artists),
++            name: name, artists: artists, album: album, coverURL: nil, duration: 0, source: .netease
++        )
++    }
++
++    private static func stableLocalID(_ text: String) -> Int {
++        var hash: UInt64 = 5381
++        for byte in text.utf8 {
++            hash = hash &* 33 &+ UInt64(byte)
++        }
++        return Int(hash % 1_000_000_000)
+     }
+ }
+ 
 diff --git a/Sonicove/NetEaseAPI.swift b/Sonicove/NetEaseAPI.swift
 --- a/Sonicove/NetEaseAPI.swift
 +++ b/Sonicove/NetEaseAPI.swift
@@ -2483,7 +2680,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          flushListeningDuration()
          resetListeningProgress()
          let initialProgress = max(0, min(resumeAt ?? 0, max(song.duration, 0)))
-@@ -726,127 +713,207 @@
+@@ -726,127 +713,218 @@
          player?.pause()
          player?.replaceCurrentItem(with: nil)
          player = nil
@@ -2500,6 +2697,17 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
 +        if !continueLadder {
 +            pushHistory(song)
 +            savePersistedPlaybackState()
++        }
++        // 已下载到本机的歌曲：直接播本地文件，不走在线解析（离线也能听）。
++        if let localURL = song.localFileURL, FileManager.default.fileExists(atPath: localURL.path) {
++            ladderSession = nil
++            activeQualityLabel = sonicoveLocalized("本地文件", "Local file")
++            setupPlayer(
++                url: localURL,
++                resumeAt: initialProgress,
++                qualityLabel: activeQualityLabel
++            )
++            return
 +        }
 +        let session: LadderSession
 +        if continueLadder, let existing = ladderSession {
@@ -2780,7 +2988,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 当前歌曲已经通过第三方音源播放，或当前歌曲属于会员歌曲时，提前解析下一首。
-@@ -877,40 +944,6 @@
+@@ -877,40 +955,6 @@
          return queue[nextIndex]
      }
  
@@ -2821,7 +3029,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// QQ 歌曲兜底：官方失败后只走 QQ 第三方接口，不跨平台匹配同名歌曲。
      private func qqFallback(
          song: Song,
-@@ -918,7 +951,8 @@
+@@ -918,7 +962,8 @@
          thirdPartyQuality: ThirdPartyAudioQuality = .current,
          enableUnblock: Bool,
          strict: Bool = false,
@@ -2831,7 +3039,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      ) async -> (String?, UnblockService.Resolved?) {
          guard enableUnblock else {
              return (nil, nil)
-@@ -933,52 +967,11 @@
+@@ -933,52 +978,11 @@
              qqMediaMid: song.qqMediaMid,
              quality: thirdPartyQuality,
              strict: strict,
@@ -2887,7 +3095,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      /// 不再按歌手硬拦截跨平台兜底，避免 QQ 官方失败后把可播的网易云链路一并阻断。
-@@ -1013,211 +1006,16 @@
+@@ -1013,211 +1017,16 @@
          return nil
      }
  
@@ -3102,7 +3310,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          prepareForSystemPlayback()
          configureAudioSession()
          UIApplication.shared.beginReceivingRemoteControlEvents()
-@@ -1253,6 +1051,17 @@
+@@ -1253,6 +1062,17 @@
                  "AVURLAssetHTTPHeaderFieldsKey": playbackHeaders
              ])
              item = AVPlayerItem(asset: asset)
@@ -3120,7 +3328,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          } else {
              item = AVPlayerItem(url: url)
          }
-@@ -1272,11 +1081,7 @@
+@@ -1272,11 +1092,7 @@
                        self.currentSong?.identityKey == loadedSong.identityKey else { return }
                  if item.status == .readyToPlay { return }
                  guard item.status == .failed else { return }
@@ -3133,7 +3341,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              }
          }
          timeControlStatusObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] player, _ in
-@@ -1312,11 +1117,7 @@
+@@ -1312,11 +1128,7 @@
                                self.currentSong?.identityKey == loadedSong.identityKey,
                                player.timeControlStatus == .waitingToPlayAtSpecifiedRate,
                                !self.playbackConfirmed else { return }
@@ -3146,7 +3354,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                              song: loadedSong,
                              reason: "播放地址长时间未响应"
                          )
-@@ -1339,6 +1140,9 @@
+@@ -1339,6 +1151,9 @@
                            item.status == .readyToPlay,
                            !self.playbackConfirmed else { return }
                      self.playbackConfirmed = true
@@ -3156,7 +3364,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                      self.showPendingThirdPartyVIPNoticeIfNeeded()
                  }
                  self.playbackConfirmationWorkItem = confirmation
-@@ -1366,6 +1170,11 @@
+@@ -1366,6 +1181,11 @@
              if time.seconds.isFinite {
                  self.recordListeningProgress(at: time.seconds, player: player)
                  self.lyricProgress = time.seconds
@@ -3168,7 +3376,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
                  if abs(time.seconds - self.lastPublishedProgress) >= 0.18 {
                      self.lastPublishedProgress = time.seconds
                      self.progress = time.seconds
-@@ -1413,11 +1222,7 @@
+@@ -1413,11 +1233,7 @@
              guard let self,
                    self.player?.currentItem === item,
                    self.currentSong?.identityKey == loadedSong.identityKey else { return }
@@ -3181,7 +3389,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          }
          updateNowPlaying()
      }
-@@ -1443,13 +1248,6 @@
+@@ -1443,13 +1259,6 @@
                finalizedFailureSongKey != failedSong.identityKey else {
              loadFailed = true
              isBuffering = false
@@ -3195,7 +3403,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              isPlaying = false
              stopAudioSessionWatchdog()
              return
-@@ -1493,66 +1291,6 @@
+@@ -1493,66 +1302,6 @@
          DispatchQueue.main.async(execute: workItem)
      }
  
@@ -3262,7 +3470,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      private func matchingSong(_ sourceSong: Song, on source: SongSource) async -> Song? {
          let keyword = [sourceSong.name, sourceSong.artists]
              .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-@@ -1626,12 +1364,6 @@
+@@ -1626,12 +1375,6 @@
          case .migu: return "咪咕音乐"
          case .qishui: return "汽水音乐"
          }
@@ -3275,7 +3483,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      private func playbackFailureMessage(for song: Song, reason: String, english: Bool = false) -> String {
-@@ -1698,8 +1430,10 @@
+@@ -1698,8 +1441,10 @@
          song: Song,
          quality: ThirdPartyAudioQuality,
          strict: Bool,
@@ -3287,7 +3495,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          switch song.source {
          case .netease:
              return await UnblockService.resolve(
-@@ -1709,7 +1443,9 @@
+@@ -1709,7 +1454,9 @@
                  songSource: .netease,
                  quality: quality,
                  strict: strict,
@@ -3298,7 +3506,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .qq:
              return await qqFallback(
-@@ -1718,7 +1454,8 @@
+@@ -1718,7 +1465,8 @@
                  thirdPartyQuality: quality,
                  enableUnblock: true,
                  strict: strict,
@@ -3308,7 +3516,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              ).1
          case .kugou:
              let kugouID = song.kugouHash ?? song.kugouAlbumAudioId
-@@ -1730,7 +1467,9 @@
+@@ -1730,7 +1478,9 @@
                  songSource: .kugou,
                  kugouID: kugouID,
                  quality: quality,
@@ -3319,7 +3527,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              )
          case .kuwo, .migu, .qishui:
              return await UnblockService.resolve(
-@@ -1740,9 +1479,245 @@
+@@ -1740,9 +1490,245 @@
                  songSource: song.source,
                  quality: quality,
                  strict: strict,
@@ -3566,7 +3774,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
  
-@@ -2109,22 +2084,37 @@
+@@ -2109,22 +2095,37 @@
              interruptionResumeWorkItem?.cancel()
              interruptionResumeWorkItem = nil
              interruptionInProgress = true
@@ -3617,7 +3825,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          @unknown default:
              break
          }
-@@ -2300,6 +2290,10 @@
+@@ -2300,6 +2301,10 @@
          let session = AVAudioSession.sharedInstance()
          if !mixesWithOthers,
             session.isOtherAudioPlaying || session.secondaryAudioShouldBeSilencedHint {
@@ -3628,7 +3836,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(
                  reason: reason,
                  delay: min(0.8, 0.18 + Double(attempt) * 0.08),
-@@ -2310,6 +2304,10 @@
+@@ -2310,6 +2315,10 @@
  
          sessionConfigured = false
          guard Self.applyAudioMixPreference(mixesWithOthers) else {
@@ -3639,7 +3847,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              scheduleAudioRecovery(reason: reason, delay: 0.35, attempt: attempt + 1)
              return
          }
-@@ -2336,6 +2334,24 @@
+@@ -2336,6 +2345,24 @@
          wasPlayingBeforeInterruption = false
          startAudioSessionWatchdogIfNeeded()
          refreshNowPlayingOwnership()
@@ -3664,7 +3872,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      }
  
      // MARK: - 播放历史与统计
-@@ -2423,10 +2439,12 @@
+@@ -2423,10 +2450,12 @@
              return
          }
          guard let song = currentSong else { return }
@@ -3679,7 +3887,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
              MPMediaItemPropertyAlbumTitle: song.album,
              MPMediaItemPropertyPlaybackDuration: max(duration, song.duration),
              MPNowPlayingInfoPropertyElapsedPlaybackTime: progress,
-@@ -2473,6 +2491,20 @@
+@@ -2473,6 +2502,20 @@
          publishNowPlayingInfo()
      }
  
@@ -3700,7 +3908,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
      /// 混音播放时只更新锁屏所需的轻量字段，避免重复下载或解码封面。
      /// 系统的 Now Playing 信息是全局单例，其他音乐 App 播放后需要重新声明当前内容。
      private func refreshNowPlayingOwnership() {
-@@ -2484,6 +2516,9 @@
+@@ -2484,6 +2527,9 @@
          nowPlayingInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime] = progress
          nowPlayingInfo[MPNowPlayingInfoPropertyPlaybackRate] = isPlaying ? rate : 0.0
          nowPlayingInfo[MPMediaItemPropertyPlaybackDuration] = max(duration, song.duration)
@@ -3710,7 +3918,7 @@ diff --git a/Sonicove/PlayerManager.swift b/Sonicove/PlayerManager.swift
          if let artworkURL = CustomSongCoverStore.shared.url(for: song) ?? song.coverURL,
             let cached = Self.nowPlayingArtworkCache.object(forKey: artworkURL as NSURL) {
              nowPlayingInfo[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: cached.size) { _ in cached }
-@@ -2503,6 +2538,7 @@
+@@ -2503,6 +2549,7 @@
          nowPlayingInfo = [:]
          MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
          MPNowPlayingInfoCenter.default().playbackState = .stopped
@@ -4435,6 +4643,147 @@ diff --git a/Sonicove/RecordPlayerView.swift b/Sonicove/RecordPlayerView.swift
      }
  
      private var sourceName: String {
+@@ -424,7 +439,8 @@
+             lyrics: lyrics,
+             primary: .white,
+             secondary: .white.opacity(0.58),
+-            lyricOffset: 0
++            lyricOffset: 0,
++            centered: true
+         ) { line in
+             player.seekPrecisely(to: LyricTiming.seekTime(for: line, userOffset: 0))
+         }
+diff --git a/Sonicove/ReferencePlaybackView.swift b/Sonicove/ReferencePlaybackView.swift
+--- a/Sonicove/ReferencePlaybackView.swift
++++ b/Sonicove/ReferencePlaybackView.swift
+@@ -1226,6 +1226,8 @@
+     let primary: Color
+     let secondary: Color
+     let lyricOffset: CGFloat
++    /// 居中显示（唱片模式的全屏歌词用；iPad 苹果音乐样式保持左对齐）
++    var centered: Bool = false
+     let onTapLine: (LyricLine) -> Void
+ 
+     @State private var lyricCenters: [UUID: CGFloat] = [:]
+@@ -1278,7 +1280,7 @@
+             } else {
+                 ScrollViewReader { proxy in
+                     ScrollView(showsIndicators: false) {
+-                        LazyVStack(alignment: .leading, spacing: 26) {
++                        LazyVStack(alignment: centered ? .center : .leading, spacing: 26) {
+                             Color.clear.frame(height: max(88, viewportHeight * 0.30))
+                             ForEach(lyrics) { line in
+                                 lyricLine(line, isFocused: line.id == currentVisualLyricID, proxy: proxy)
+@@ -1344,47 +1346,46 @@
+         let isSelected = selectedLyricID == line.id || (isDraggingLyrics && isFocused)
+         let visualFocus = isFocused || isSelected
+         let isActive = line.id == currentPlaybackLyricID
+-        return VStack(alignment: .leading, spacing: 5) {
+-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+-                KaraokeLyricText(
+-                    line: line,
+-                    currentTime: LyricTiming.effectiveProgress(clock.progress, userOffset: Double(lyricOffset)),
+-                    isPlaying: player.isPlaying,
+-                    isActive: isActive,
+-                    enabled: karaokeEnabled,
+-                    font: SonicoveFont.appFont(visualFocus ? 27 : 23, visualFocus ? .bold : .semibold),
+-                    style: AnyShapeStyle(primary),
+-                    fallbackOpacity: visualFocus ? 1 : 0.36
+-                )
++        let rowAlignment: HorizontalAlignment = centered ? .center : .leading
++        let frameAlignment: Alignment = centered ? .center : .leading
++        return VStack(alignment: rowAlignment, spacing: 5) {
++            if centered {
++                // 唱片模式：整行居中，卡拉 OK 文字与时间/播放按钮都摆在正中。
++                karaokeText(line, isActive: isActive, visualFocus: visualFocus)
++                    .multilineTextAlignment(.center)
+                     .fixedSize(horizontal: false, vertical: true)
+                 if isSelected {
+-                    Spacer(minLength: 8)
+-                    Text(sonicoveTimeString(line.time))
+-                        .font(SonicoveFont.appFont(11, .semibold, .monospaced))
+-                        .foregroundStyle(secondary.opacity(0.82))
+-                    Button {
+-                        lyricTapTask?.cancel()
+-                        playLyric(line, proxy: proxy)
+-                    } label: {
+-                        Image(systemName: "play.fill")
+-                            .font(.system(size: 10, weight: .bold))
+-                            .foregroundStyle(primary)
+-                            .frame(width: 24, height: 24)
+-                            .background(primary.opacity(0.14), in: Circle())
+-                    }
+-                    .buttonStyle(.plain)
++                    HStack(spacing: 10) {
++                        Text(sonicoveTimeString(line.time))
++                            .font(SonicoveFont.appFont(11, .semibold, .monospaced))
++                            .foregroundStyle(secondary.opacity(0.82))
++                        playLineButton(line, proxy: proxy)
++                    }
++                }
++            } else {
++                HStack(alignment: .firstTextBaseline, spacing: 10) {
++                    karaokeText(line, isActive: isActive, visualFocus: visualFocus)
++                        .fixedSize(horizontal: false, vertical: true)
++                    if isSelected {
++                        Spacer(minLength: 8)
++                        Text(sonicoveTimeString(line.time))
++                            .font(SonicoveFont.appFont(11, .semibold, .monospaced))
++                            .foregroundStyle(secondary.opacity(0.82))
++                        playLineButton(line, proxy: proxy)
++                    }
+                 }
+             }
+             if visualFocus, let translation = line.translation, !translation.isEmpty {
+                 Text(translation)
+                     .font(SonicoveFont.appFont(15, .medium))
+                     .foregroundStyle(secondary.opacity(0.72))
++                    .multilineTextAlignment(centered ? .center : .leading)
+                     .fixedSize(horizontal: false, vertical: true)
+             }
+         }
+-        .frame(maxWidth: .infinity, alignment: .leading)
++        .frame(maxWidth: .infinity, alignment: frameAlignment)
+         .contentShape(Rectangle())
+-        .scaleEffect(visualFocus ? 1.06 : 0.84, anchor: .leading)
++        .scaleEffect(visualFocus ? 1.06 : 0.84, anchor: centered ? .center : .leading)
+         .blur(radius: visualFocus ? 0 : 0.7)
+         .onTapGesture {
+             scheduleLyricSelection(line.id)
+@@ -1397,6 +1398,33 @@
+                 }
+         )
+         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: visualFocus)
++    }
++
++    private func karaokeText(_ line: LyricLine, isActive: Bool, visualFocus: Bool) -> KaraokeLyricText {
++        KaraokeLyricText(
++            line: line,
++            currentTime: LyricTiming.effectiveProgress(clock.progress, userOffset: Double(lyricOffset)),
++            isPlaying: player.isPlaying,
++            isActive: isActive,
++            enabled: karaokeEnabled,
++            font: SonicoveFont.appFont(visualFocus ? 27 : 23, visualFocus ? .bold : .semibold),
++            style: AnyShapeStyle(primary),
++            fallbackOpacity: visualFocus ? 1 : 0.36
++        )
++    }
++
++    private func playLineButton(_ line: LyricLine, proxy: ScrollViewProxy) -> some View {
++        Button {
++            lyricTapTask?.cancel()
++            playLyric(line, proxy: proxy)
++        } label: {
++            Image(systemName: "play.fill")
++                .font(.system(size: 10, weight: .bold))
++                .foregroundStyle(primary)
++                .frame(width: 24, height: 24)
++                .background(primary.opacity(0.14), in: Circle())
++        }
++        .buttonStyle(.plain)
+     }
+ 
+     private func scheduleLyricSelection(_ id: UUID) {
 diff --git a/Sonicove/RootView.swift b/Sonicove/RootView.swift
 --- a/Sonicove/RootView.swift
 +++ b/Sonicove/RootView.swift
@@ -4803,6 +5152,128 @@ diff --git a/Sonicove/SearchView.swift b/Sonicove/SearchView.swift
              var seen = Set<String>()
              return all.filter {
                  let key = "\($0.name.localizedLowercase)|\($0.creatorName.localizedLowercase)"
+diff --git a/Sonicove/SongCell.swift b/Sonicove/SongCell.swift
+--- a/Sonicove/SongCell.swift
++++ b/Sonicove/SongCell.swift
+@@ -18,7 +18,13 @@
+     var onTap: (() -> Void)?
+ 
+     @State private var showAddToPlaylist = false
++    @State private var showDownload = false
+     @State private var appeared = false
++    /// 左滑露出的下载按钮宽度
++    @State private var swipeOffset: CGFloat = 0
++    @State private var swipeStartOffset: CGFloat = 0
++    @State private var swipeActive = false
++    private let downloadRevealWidth: CGFloat = 92
+ 
+     private var isCurrent: Bool {
+         player.currentSong?.identityKey == song.identityKey
+@@ -74,9 +80,18 @@
+         .scaleEffect(isCurrent ? 1.012 : 1)
+         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isCurrent)
+         .onTapGesture {
+-            onTap?()
++            if swipeOffset != 0 {
++                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) { swipeOffset = 0 }
++            } else {
++                onTap?()
++            }
+         }
+         .contextMenu {
++            Button {
++                showDownload = true
++            } label: {
++                Label("下载", systemImage: "arrow.down.circle")
++            }
+             Button {
+                 player.playNext(song)
+             } label: {
+@@ -109,20 +124,76 @@
+ 
+     var body: some View {
+         let _ = theme.accent
+-        Group {
+-        if glassRow || (isNativeClean && !suppressNativeCleanRowGlass) {
+-                rowContent
+-                    .padding(.horizontal, 10)
+-                    .background {
+-                                            SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
++        ZStack(alignment: .trailing) {
++            // 左滑后露出的下载按钮
++            if swipeOffset < -4 {
++                Button {
++                    SonicoveHaptics.tap()
++                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) { swipeOffset = 0 }
++                    showDownload = true
++                } label: {
++                    VStack(spacing: 3) {
++                        Image(systemName: "arrow.down.circle.fill")
++                            .font(.system(size: 19, weight: .semibold))
++                        Text("下载")
++                            .font(SonicoveFont.appFont(11, .semibold))
+                     }
+-            } else {
+-                rowContent
++                    .foregroundStyle(.white)
++                    .frame(width: downloadRevealWidth - 10, height: 52)
++                    .background(
++                        RoundedRectangle(cornerRadius: 14, style: .continuous)
++                            .fill(Color.sonicoveAmber)
++                    )
++                    .padding(.trailing, 4)
++                }
++                .buttonStyle(.plain)
+             }
++            Group {
++                if glassRow || (isNativeClean && !suppressNativeCleanRowGlass) {
++                    rowContent
++                        .padding(.horizontal, 10)
++                        .background {
++                            SonicoveGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
++                        }
++                } else {
++                    rowContent
++                }
++            }
++            .offset(x: swipeOffset)
++            .simultaneousGesture(swipeToDownloadGesture)
+         }
++        .clipped()
+         .opacity(appeared ? 1 : 0)
+         .offset(y: appeared ? 0 : 8)
+         .animation(.easeOut(duration: 0.28), value: appeared)
+         .onAppear { appeared = true }
++        .sheet(isPresented: $showDownload) {
++            DownloadSheet(songs: [song], title: song.name)
++        }
++    }
++
++    /// 左滑露出「下载」：只接管明显偏横向的拖动，竖向留给列表滚动。
++    private var swipeToDownloadGesture: some Gesture {
++        DragGesture(minimumDistance: 16)
++            .onChanged { value in
++                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
++                if !swipeActive {
++                    swipeActive = true
++                    swipeStartOffset = swipeOffset
++                }
++                let proposed = swipeStartOffset + value.translation.width
++                swipeOffset = max(-downloadRevealWidth, min(0, proposed))
++            }
++            .onEnded { value in
++                swipeActive = false
++                guard abs(value.translation.width) > abs(value.translation.height) else {
++                    withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) { swipeOffset = 0 }
++                    return
++                }
++                let shouldOpen = swipeOffset < -downloadRevealWidth * 0.4
++                withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
++                    swipeOffset = shouldOpen ? -downloadRevealWidth : 0
++                }
++            }
+     }
+ }
 diff --git a/Sonicove/SonicoveLogger.swift b/Sonicove/SonicoveLogger.swift
 --- a/Sonicove/SonicoveLogger.swift
 +++ b/Sonicove/SonicoveLogger.swift
@@ -5963,8 +6434,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.12"
-+        CURRENT_PROJECT_VERSION: "12"
++        MARKETING_VERSION: "0.0.13"
++        CURRENT_PROJECT_VERSION: "13"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
