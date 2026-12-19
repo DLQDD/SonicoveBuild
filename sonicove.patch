@@ -1549,7 +1549,123 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
      private var cache: [String: SonicoveLXScriptRuntime] = [:]
  
      struct SourceCheckResult: Sendable {
-@@ -852,7 +855,7 @@
+@@ -777,8 +780,14 @@
+         var isAvailable: Bool { status == .available }
+     }
+ 
++    /// 自检分两步：先看脚本能不能加载、声明了哪些平台；再用探针歌曲真跑一次后端。
++    private enum InspectionStage: Sendable {
++        case finished(SourceCheckResult)
++        case ready(details: String, probeProvider: String)
++    }
++
+     func inspect(source: ThirdPartySource) async -> SourceCheckResult {
+-        await withCheckedContinuation { continuation in
++        let stage: InspectionStage = await withCheckedContinuation { (continuation: CheckedContinuation<InspectionStage, Never>) in
+             runtimeQueue.async {
+                 guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else {
+                     let platform = source.headers["source"] ?? "全部"
+@@ -790,26 +799,26 @@
+                           let scheme = url.scheme?.lowercased(),
+                           ["http", "https"].contains(scheme),
+                           url.host != nil else {
+-                        continuation.resume(returning: SourceCheckResult(
++                        continuation.resume(returning: .finished(SourceCheckResult(
+                             status: .unavailable,
+                             message: "配置不完整",
+                             detail: "缺少可识别的 HTTP 请求地址。"
+-                        ))
++                        )))
+                         return
+                     }
+-                    continuation.resume(returning: SourceCheckResult(
++                    continuation.resume(returning: .finished(SourceCheckResult(
+                         status: .available,
+-                        message: "配置音源已识别",
+-                        detail: "可用平台：\(platform)；未发送播放请求。"
+-                    ))
++                        message: "配置音源已识别（未发请求）",
++                        detail: "可用平台：\(platform)；后端通不通只能靠实际播放看。"
++                    )))
+                     return
+                 }
+                 guard let runtime = self.runtime(for: source, script: script) else {
+-                    continuation.resume(returning: SourceCheckResult(
++                    continuation.resume(returning: .finished(SourceCheckResult(
+                         status: .unavailable,
+                         message: "脚本初始化失败",
+                         detail: "当前脚本无法在 LX User API 运行环境中加载。"
+-                    ))
++                    )))
+                     return
+                 }
+                 let snapshot = runtime.capabilitySnapshot()
+@@ -818,23 +827,57 @@
+                     .keys
+                     .sorted()
+                 guard !usable.isEmpty else {
+-                    continuation.resume(returning: SourceCheckResult(
++                    continuation.resume(returning: .finished(SourceCheckResult(
+                         status: .unavailable,
+                         message: "未发现 musicUrl 接口",
+                         detail: "脚本已加载，但没有声明可用的播放地址能力。"
+-                    ))
++                    )))
+                     return
+                 }
+                 let details = usable.map { platform -> String in
+                     let qualities = snapshot.qualities[platform] ?? []
+                     return qualities.isEmpty ? platform : "\(platform)（\(qualities.joined(separator: ", "))）"
+                 }
+-                continuation.resume(returning: SourceCheckResult(
++                continuation.resume(returning: .ready(details: details.joined(separator: "；"), probeProvider: usable[0]))
++            }
++        }
++
++        switch stage {
++        case .finished(let result):
++            return result
++        case .ready(let details, let probeProvider):
++            // 后端探针：拿一首探针歌曲真跑一次 musicUrl（最多等 16 秒）。
++            let probe: UnblockService.SourceProbeOutcome? = await withTaskGroup(of: UnblockService.SourceProbeOutcome?.self) { group -> UnblockService.SourceProbeOutcome? in
++                group.addTask {
++                    await UnblockService.probeSource(source, provider: probeProvider)
++                }
++                group.addTask {
++                    try? await Task.sleep(nanoseconds: 16_000_000_000)
++                    return nil
++                }
++                let first = await group.next() ?? nil
++                group.cancelAll()
++                return first
++            }
++            guard let probe else {
++                return SourceCheckResult(
+                     status: .available,
+-                    message: "LX User API 音源可用",
+-                    detail: "支持：\(details.joined(separator: "；"))"
+-                ))
+-            }
++                    message: "脚本可加载，但后端探测超时",
++                    detail: "支持：\(details)；试播没在 16 秒内返回（后端很可能已失效）。"
++                )
++            }
++            if probe.passed {
++                return SourceCheckResult(
++                    status: .available,
++                    message: "后端可用（试播成功）",
++                    detail: "支持：\(details)；\(probe.detail)"
++                )
++            }
++            return SourceCheckResult(
++                status: .unavailable,
++                message: "脚本能加载，但后端不可用",
++                detail: "支持：\(details)；\(probe.detail)"
++            )
+         }
+     }
+ 
+@@ -852,7 +895,7 @@
          excludedHosts: Set<String>
      ) async -> UnblockService.Resolved? {
          await withCheckedContinuation { continuation in
@@ -1558,7 +1674,7 @@ diff --git a/Sonicove/LXScriptSourceRunner.swift b/Sonicove/LXScriptSourceRunner
                  continuation.resume(returning: self.resolveSync(
                      source: source,
                      script: script,
-@@ -913,8 +916,21 @@
+@@ -913,8 +956,21 @@
          )
      }
  
@@ -4715,7 +4831,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                  }
              }
              for await result in group {
-@@ -297,6 +359,72 @@
+@@ -297,6 +359,189 @@
              }
              return nil
          }
@@ -4785,10 +4901,127 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
 +            if box == "ftyp" { return true }
 +        }
 +        return false
++    }
++
++    // MARK: - 音源自检：真跑一次后端
++
++    struct SourceProbeOutcome: Sendable {
++        let passed: Bool
++        let provider: String
++        let detail: String
++    }
++
++    /// 统一的探针歌曲关键词（免费、各平台都能搜到）。
++    private static let probeKeyword = "起风了 买辣椒也用券"
++    private static var probeTrackCache: [String: Song] = [:]
++    private static let probeTrackLock = NSLock()
++
++    private static func songSource(forProvider provider: String) -> SongSource? {
++        switch provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
++        case "wy": return .netease
++        case "tx": return .qq
++        case "kg": return .kugou
++        case "kw": return .kuwo
++        case "mg": return .migu
++        default: return nil
++        }
++    }
++
++    /// 探针歌曲：现搜一首，结果缓存，避免每次自检都搜一遍。
++    private static func probeTrack(for source: SongSource) async -> Song? {
++        probeTrackLock.lock()
++        if let cached = probeTrackCache[source.rawValue] {
++            probeTrackLock.unlock()
++            return cached
++        }
++        probeTrackLock.unlock()
++        let keyword = probeKeyword
++        var candidates: [Song] = []
++        switch source {
++        case .netease:
++            candidates = (try? await NetEaseAPI.shared.search(keyword: keyword, limit: 8)) ?? []
++        case .qq:
++            candidates = (try? await QQMusicAPI.shared.searchSongs(keyword: keyword, limit: 8)) ?? []
++        case .kugou:
++            candidates = (try? await KugouMusicAPI.shared.searchSongs(keyword: keyword, limit: 8)) ?? []
++        case .kuwo:
++            candidates = (try? await AdditionalCatalogSearchAPI.searchKuwo(keyword: keyword, limit: 8)) ?? []
++        case .migu:
++            candidates = (try? await AdditionalCatalogSearchAPI.searchMigu(keyword: keyword, limit: 8)) ?? []
++        case .qishui:
++            candidates = (try? await QishuiService.searchSongs(keyword: keyword, limit: 8)) ?? []
++        }
++        guard let track = candidates.first(where: { !$0.name.isEmpty }) else { return nil }
++        probeTrackLock.lock()
++        probeTrackCache[source.rawValue] = track
++        probeTrackLock.unlock()
++        return track
++    }
++
++    /// 自检的后端探针：拿一首探针歌曲真跑一遍脚本的 musicUrl，
++    /// 确认脚本不只能加载，而且后端还能给出真的能播的地址。
++    static func probeSource(_ source: ThirdPartySource, provider: String) async -> SourceProbeOutcome {
++        guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else {
++            return SourceProbeOutcome(passed: false, provider: provider, detail: "不是脚本音源，无法探测后端")
++        }
++        guard let songSource = songSource(forProvider: provider) else {
++            return SourceProbeOutcome(passed: false, provider: provider, detail: "不支持的平台代码：\(provider)")
++        }
++        guard let track = await probeTrack(for: songSource) else {
++            return SourceProbeOutcome(passed: false, provider: provider, detail: "无法获取探针歌曲（平台搜索失败）")
++        }
++        let songID: String
++        var qqMid: String?
++        var qqMediaMid: String?
++        var kugouID: String?
++        switch songSource {
++        case .netease, .kuwo, .migu, .qishui:
++            songID = String(track.id)
++        case .qq:
++            guard let mid = track.qqMid, !mid.isEmpty else {
++                return SourceProbeOutcome(passed: false, provider: provider, detail: "探针歌曲缺少 QQ mid")
++            }
++            songID = mid
++            qqMid = mid
++            qqMediaMid = track.qqMediaMid
++        case .kugou:
++            guard let hash = track.kugouHash, !hash.isEmpty else {
++                return SourceProbeOutcome(passed: false, provider: provider, detail: "探针歌曲缺少酷狗 hash")
++            }
++            songID = hash
++            kugouID = hash
++        }
++        var lastDetail = "脚本没有返回播放地址（后端可能已失效）"
++        for quality in ["320k", "128k"] {
++            guard let resolved = await LXScriptSourceRunner.shared.resolve(
++                source: source,
++                script: script,
++                songSource: songSource,
++                songID: songID,
++                qqMid: qqMid,
++                qqMediaMid: qqMediaMid,
++                kugouID: kugouID,
++                name: track.name,
++                artists: track.artists,
++                quality: quality,
++                excludedHosts: []
++            ) else { continue }
++            let verdict = await probePlaybackURL(resolved.url)
++            if verdict == false {
++                lastDetail = "脚本返回了地址但打不开（404/HTML）：host=\(resolved.url.host ?? "")"
++                continue
++            }
++            return SourceProbeOutcome(
++                passed: true,
++                provider: provider,
++                detail: "试播《\(track.name)》\(quality) 通过，host=\(resolved.url.host ?? "")（已确认是音频）"
++            )
++        }
++        return SourceProbeOutcome(passed: false, provider: provider, detail: lastDetail)
      }
  
      private static func canUse(source: ThirdPartySource, songSource: SongSource, neteaseID: Int, qqMid: String?, kugouID: String?) -> Bool {
-@@ -328,7 +456,8 @@
+@@ -328,7 +573,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          preferredQuality: ThirdPartyAudioQuality,
@@ -4798,7 +5031,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard !source.template.isEmpty else { return nil }
          let expectedProvider = providerCode(for: songSource)
-@@ -356,6 +485,9 @@
+@@ -356,6 +602,9 @@
          if requiresAPIKey && apiKeys.isEmpty {
              return nil
          }
@@ -4808,7 +5041,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
          for songID in songIDs {
              var baseURLString = source.template
              let idValues: [String: String] = [
-@@ -376,7 +508,7 @@
+@@ -376,7 +625,7 @@
                  .trimmingCharacters(in: .whitespacesAndNewlines)
              baseURLString = baseURLString.replacingOccurrences(of: "{keyword}", with: urlEncoded(keyword))
              baseURLString = baseURLString.replacingOccurrences(of: "{artist}", with: urlEncoded(artists))
@@ -4817,7 +5050,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
                  let urlString = replacingQualityPlaceholders(in: baseURLString, with: quality)
                  if !apiKeys.isEmpty {
                      for (originalIndex, apiKey) in apiKeys {
-@@ -422,7 +554,8 @@
+@@ -422,7 +671,8 @@
          qqMediaMid: String?,
          kugouID: String?,
          preferredQuality: ThirdPartyAudioQuality,
@@ -4827,7 +5060,7 @@ diff --git a/Sonicove/UnblockService.swift b/Sonicove/UnblockService.swift
      ) async -> Resolved? {
          guard let script = source.script?.trimmingCharacters(in: .whitespacesAndNewlines), !script.isEmpty else { return nil }
          let songIDs: [String]
-@@ -449,7 +582,9 @@
+@@ -449,7 +699,9 @@
              return nil
          }
  
@@ -5152,8 +5385,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.6"
-+        CURRENT_PROJECT_VERSION: "6"
++        MARKETING_VERSION: "0.0.7"
++        CURRENT_PROJECT_VERSION: "7"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
