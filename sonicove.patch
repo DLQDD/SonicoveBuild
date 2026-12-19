@@ -4354,6 +4354,23 @@ diff --git a/Sonicove/QQMusicAPI.swift b/Sonicove/QQMusicAPI.swift
              begin += songlist.count
          }
          return songs
+diff --git a/Sonicove/Qishui/QishuiDiscoverView.swift b/Sonicove/Qishui/QishuiDiscoverView.swift
+--- a/Sonicove/Qishui/QishuiDiscoverView.swift
++++ b/Sonicove/Qishui/QishuiDiscoverView.swift
+@@ -233,6 +233,13 @@
+                             .font(SonicoveFont.appFont(12, .medium))
+                             .foregroundStyle(Color.sonicoveComment)
+                             .frame(width: 22, alignment: .trailing)
++                        // 榜单行也带上封面（汽水返回的 track 里有专辑封面，之前这里只显示了排名/歌名/时长）。
++                        CoverImage(
++                            url: song.coverURL,
++                            song: song,
++                            size: 42,
++                            cornerRadius: 8
++                        )
+                         VStack(alignment: .leading, spacing: 2) {
+                             Text(song.name)
+                                 .font(SonicoveFont.appFont(13.5, .medium))
 diff --git a/Sonicove/Qishui/QishuiSupport.swift b/Sonicove/Qishui/QishuiSupport.swift
 --- a/Sonicove/Qishui/QishuiSupport.swift
 +++ b/Sonicove/Qishui/QishuiSupport.swift
@@ -5920,8 +5937,8 @@ diff --git a/project.yml b/project.yml
 -        MARKETING_VERSION: "1.7.49"
 -        CURRENT_PROJECT_VERSION: "55"
 +        PRODUCT_BUNDLE_IDENTIFIER: com.music.app
-+        MARKETING_VERSION: "0.0.10"
-+        CURRENT_PROJECT_VERSION: "10"
++        MARKETING_VERSION: "0.0.11"
++        CURRENT_PROJECT_VERSION: "11"
          TARGETED_DEVICE_FAMILY: "1,2"
          SWIFT_OBJC_BRIDGING_HEADER: Sonicove/Sonicove-Bridging-Header.h
          ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
